@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { shouldWarnUnknownModel, modelCacheKey, keyFingerprint } from '../lib/model-list.js';
+import { shouldWarnUnknownModel, modelCacheKey, keyFingerprint, shareInFlight } from '../lib/model-list.js';
 
 const IDS = ['claude-sonnet-5-5', 'claude-opus-5-5'];
 
@@ -50,4 +50,29 @@ test('keyFingerprint is the first 12 hex chars of SHA-256', async () => {
   assert.equal(await keyFingerprint('abc'), 'ba7816bf8f01');
   assert.notEqual(await keyFingerprint('sk-one'), await keyFingerprint('sk-two'));
   assert.match(await keyFingerprint('sk-ant-secret'), /^[0-9a-f]{12}$/);
+});
+
+test('shareInFlight: one running load per key; force and a missing key always start a new one', async () => {
+  const share = shareInFlight();
+  const pending = [];
+  const run = () => new Promise((resolve, reject) => pending.push({ resolve, reject }));
+  const a = share('k', false, run);
+  assert.equal(share('k', false, run), a);
+  share('other', false, run);
+  share(null, false, run);
+  share(null, false, run);
+  assert.equal(pending.length, 4);
+
+  // A forced load replaces the running one; the old one ending must not drop it
+  const forced = share('k', true, run);
+  assert.notEqual(forced, a);
+  pending[0].resolve('old');
+  assert.equal(await a, 'old');
+  assert.equal(share('k', false, run), forced);
+
+  // A failure reaches every waiter and is not kept
+  pending[4].reject(new Error('down'));
+  await assert.rejects(forced, /down/);
+  share('k', false, run);
+  assert.equal(pending.length, 6);
 });

@@ -2,7 +2,7 @@ import { getSettings, saveSettings, actionsSyncUsage, getDefaultActions, getDefa
 import { getAvailableModels, getDefaultModel, callAI, fetchAvailableModels, getDeepLUsage, fetchDeepLTargetLanguages, normalizeBaseUrl, DEEPL_TARGET_LANGUAGES } from './lib/api-client.js';
 import { testWebhook, requestWebhookPermission, buildRestoreOrigins, floatingOriginsForHost, isHostStillNeeded, originPatternForUrl, DEFAULT_WEBHOOK_TEMPLATE } from './lib/webhook.js';
 import { resolveTheme, THEME_BOOT_KEY } from './lib/theme.js';
-import { shouldWarnUnknownModel, modelCacheKey, keyFingerprint, deeplLangsCacheKey, targetLangOptions } from './lib/model-list.js';
+import { shouldWarnUnknownModel, modelCacheKey, keyFingerprint, deeplLangsCacheKey, targetLangOptions, shareInFlight } from './lib/model-list.js';
 import { resolveActionConfig } from './lib/chat.js';
 import { getShortcutsBySlot } from './lib/shortcuts.js';
 import { createDeepLLanguageLoader, newTargetLangState, syncTargetLangState, invalidateTargetLangState } from './lib/deepl-languages.js';
@@ -598,6 +598,8 @@ function closestModelId(target, ids) {
 // cache key already names the whole list identity (provider + key
 // fingerprint, openrouter, custom base URL + key fingerprint).
 const liveFetchedModelLists = new Set();
+// Cards on the same key share one running fetch
+const shareModelFetch = shareInFlight();
 
 // Strictly increasing fetch-start stamps, tagged with this page's session id:
 // the cache drops a list whose fetch started before the stored one's in the
@@ -678,21 +680,22 @@ async function populateModelDatalist({ datalist, hintEl, state, provider, apiKey
     if (fetchedThisSession && !forceFetch) return;
   }
 
-  const startedAt = nextModelFetchStamp();
   try {
-    const models = await fetchAvailableModels(provider, apiKey, undefined, normalizedBaseUrl || undefined);
-    if (models && models.length > 0) {
-      setList(models, `${models.length} models · from API`, 'live');
-      if (cacheKey) {
+    const models = await shareModelFetch(cacheKey, forceFetch, async () => {
+      const startedAt = nextModelFetchStamp();
+      const live = await fetchAvailableModels(provider, apiKey, undefined, normalizedBaseUrl || undefined);
+      if (cacheKey && live?.length) {
         // The list belongs to its own key, so it is cached even if this run was
         // superseded — unless a later-started fetch already stored a newer one.
         // Only a stored list counts as fetched this session.
-        await setCachedModelList(cacheKey, models, { startedAt, sessionId: MODEL_FETCH_SESSION_ID }).then(
+        await setCachedModelList(cacheKey, live, { startedAt, sessionId: MODEL_FETCH_SESSION_ID }).then(
           (stored) => { if (stored) liveFetchedModelLists.add(cacheKey); },
           () => {}
         );
       }
-    }
+      return live;
+    });
+    if (models?.length) setList(models, `${models.length} models · from API`, 'live');
   } catch (err) {
     // Keep whatever list is showing, but say the live list is missing
     const reason = err?.message || 'Unknown error';
