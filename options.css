@@ -615,6 +615,46 @@ body {
   flex-shrink: 0;
 }
 
+/* ── Export / import menu (native popover: Esc and outside click close it) ── */
+.transfer-toggle {
+  flex-shrink: 0;
+  margin-right: -12px; /* sits closer to the theme toggle than the header gap */
+  anchor-name: --transfer-toggle;
+}
+
+.transfer-menu {
+  position-anchor: --transfer-toggle;
+  position-area: bottom span-left;
+  inset: auto;
+  margin: 6px 0 0;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+}
+
+.transfer-menu button {
+  display: block;
+  width: 100%;
+  padding: 7px 14px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--gray-700);
+  font: 500 13px var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.transfer-menu button:hover {
+  background: var(--gray-100);
+}
+
+[data-theme="dark"] .transfer-menu {
+  background: #1a1f2e;
+}
+
 /* ── Tooltip Settings ─────────────────────────────── */
 /* Mini result tooltip inside the preview scene — mirrors .cmn-tooltip from
    content.js (close ✕, Copy button, resize grip). The pos-* class (from the

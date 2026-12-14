@@ -20,6 +20,16 @@
           <p class="brand-tagline">AI-powered text actions</p>
         </div>
       </div>
+      <button type="button" class="btn-icon transfer-toggle" popovertarget="transferMenu" title="Export / import settings" aria-label="Export / import settings">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7 20V4M3 8l4-4 4 4M17 4v16M13 16l4 4 4-4"/>
+        </svg>
+      </button>
+      <div id="transferMenu" class="transfer-menu" popover>
+        <button type="button" id="exportBtn" popovertarget="transferMenu" popovertargetaction="hide">Export settings</button>
+        <button type="button" id="importBtn" popovertarget="transferMenu" popovertargetaction="hide">Import settings</button>
+      </div>
+      <input type="file" id="importFile" accept=".json,application/json" aria-label="Settings file to import" hidden>
       <button type="button" id="darkModeToggle" class="btn-icon dark-mode-toggle" title="Dark mode">
         <svg id="darkModeIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
@@ -280,9 +290,6 @@
 
     <footer class="footer">
       <button type="button" id="saveBtn" class="btn btn-primary">Save settings</button>
-      <button type="button" id="exportBtn" class="btn btn-secondary">Export</button>
-      <button type="button" id="importBtn" class="btn btn-secondary">Import</button>
-      <input type="file" id="importFile" accept=".json,application/json" aria-label="Settings file to import" hidden>
       <span id="saveStatus" class="save-status" hidden></span>
     </footer>
   </div>
