@@ -672,8 +672,6 @@ body {
   border: 1px solid #e5e7eb;
   border-radius: 10px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
-  transition: margin 0.15s ease;
-  animation: floating-preview-in 0.15s ease-out;
 }
 
 .tooltip-preview-close {
@@ -1279,8 +1277,8 @@ html[data-theme="dark"] {
   line-height: 1;
 }
 
-/* Same fade-in + hover-expand animations as .cmn-float-btn in content.js —
-   updateFloatingPreview() restarts the animation on every change. */
+/* Same hover-expand as .cmn-float-btn in content.js; the fade-in is played by
+   playPreviewIn() in options.js on every change. */
 .floating-preview {
   display: inline-flex;
   align-items: center;
@@ -1292,12 +1290,6 @@ html[data-theme="dark"] {
   line-height: 1;
   cursor: default;
   box-shadow: var(--shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.08));
-  animation: floating-preview-in 0.15s ease-out;
-}
-
-@keyframes floating-preview-in {
-  from { opacity: 0; transform: scale(0.85); }
-  to { opacity: 1; transform: scale(1); }
 }
 
 /* Collapsed by default, hover expands — mirrors .cmn-float-label */

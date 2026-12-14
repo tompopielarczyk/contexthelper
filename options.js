@@ -109,11 +109,8 @@ async function init() {
   });
   tooltipPosition.addEventListener('change', () => {
     updateTooltipPreview();
-    // Re-appear at the new spot (order flips don't transition) — same
-    // restart-by-reflow trick as the floating preview
-    tooltipPreview.style.animation = 'none';
-    void tooltipPreview.offsetWidth;
-    tooltipPreview.style.animation = '';
+    // Re-appear at the new spot (order flips don't transition)
+    playPreviewIn(tooltipPreview);
   });
 
   // System prompt
@@ -235,6 +232,8 @@ function activateTab(tabId) {
     panel.classList.toggle('active', active);
     panel.hidden = !active;
   }
+  // The preview's indent is measured, which gives 0 while the tab is hidden
+  if (tabId === 'appearance') updateTooltipPreview();
 }
 
 // ── Dark Mode ──────────────────────────────────────
@@ -1215,6 +1214,15 @@ const FLOATING_BG_PRESETS = ['#ffffff', '#f3f4f6', '#1f2937', '#f97316', '#fef3c
 const TOOLTIP_BG_PRESETS = FLOATING_BG_PRESETS;
 const TOOLTIP_FONT_PRESETS = ['#1f2937', '#374151', '#6b7280', '#f9fafb', '#ffffff', '#f97316'];
 
+// Fade-in/scale like on a page. Not a CSS animation: that would replay every
+// time the Appearance tab is shown.
+function playPreviewIn(el) {
+  el.animate(
+    [{ opacity: 0, transform: 'scale(0.85)' }, { opacity: 1, transform: 'scale(1)' }],
+    { duration: 150, easing: 'ease-out' },
+  );
+}
+
 // Live tooltip preview in the scene — same fields content.js applies on the
 // page; the position select moves the preview around the fake selection
 function updateTooltipPreview() {
@@ -1318,10 +1326,7 @@ function initSwatchGroup(container, presets, colorInput, onPick) {
 
 // Mirrors the content.js button: custom background inline + auto-contrast label
 function updateFloatingPreview() {
-  // Restart the fade-in/scale animation, like the button appearing on a page
-  floatingPreview.style.animation = 'none';
-  void floatingPreview.offsetWidth;
-  floatingPreview.style.animation = '';
+  playPreviewIn(floatingPreview);
 
   floatingPreviewEmoji.textContent = floatingEmojiValue || '✨';
   floatingEmojiBtn.textContent = floatingEmojiValue || '✨';
