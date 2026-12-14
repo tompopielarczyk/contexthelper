@@ -667,9 +667,10 @@
     // typing — Esc is handled here instead
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
+      if (e.isComposing) return; // IME: Enter/Esc belong to the composition
       if (e.key === 'Escape') {
         hideOverlay();
-      } else if (e.key === 'Enter' && !e.isComposing) {
+      } else if (e.key === 'Enter') {
         e.preventDefault();
         const value = input.value.trim();
         if (value) submit({ instruction: value });
