@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { callAI, normalizeStopReason } from '../lib/api-client.js';
+import { callAI, normalizeStopReason, initRejectedTuning } from '../lib/api-client.js';
 import { isRetryableError } from '../lib/chat.js';
 import { saveSettings } from '../lib/storage.js';
 import { stubFetch, sse, streamResponse, json } from './helpers.js';
@@ -245,6 +245,44 @@ test('the retry streams with the same onDelta', async (t) => {
   assert.equal(result, 'yo');
   assert.deepEqual(deltas, ['yo']);
   assert.equal(calls[1].body.stream, true);
+});
+
+test('rejected fields are reported for storage, and stored ones are dropped from the first request', async (t) => {
+  const saved = [];
+  initRejectedTuning(['http://localhost:1234/v1/chat/completions|fb-stored|effort:high'], keys => saved.push(keys));
+  t.after(() => initRejectedTuning([], () => {}));
+  const req = { provider: 'custom', apiKey: '', baseUrl: 'http://localhost:1234/v1', prompt: 'p', effort: 'high' };
+
+  let calls = stubFetch(t, () => okChat('ok'));
+  await callAI({ ...req, model: 'fb-stored' });
+  assert.equal(calls.length, 1);
+  assert.equal('reasoning_effort' in calls[0].body, false);
+  assert.equal(saved.length, 0, 'nothing new to store');
+
+  calls = stubFetch(t, (url, options, n) => (n === 1 ? err400(EFFORT_MSG) : okChat('ok')));
+  await callAI({ ...req, model: 'fb-new' });
+  assert.equal(saved.length, 1);
+  assert.ok(saved[0].includes('http://localhost:1234/v1/chat/completions|fb-stored|effort:high'));
+  assert.ok(saved[0].includes('http://localhost:1234/v1/chat/completions|fb-new|effort:high'));
+});
+
+test('a rejected effort level does not disable the other levels', async (t) => {
+  const calls = stubFetch(t, (url, options, n) => (n === 1 ? err400("Unsupported value: reasoning.effort 'low'. Supported values are: 'high'") : okChat('ok')));
+  const req = { provider: 'openrouter', apiKey: 'k', model: 'fb/levels', prompt: 'p' };
+  await callAI({ ...req, effort: 'low' });
+  await callAI({ ...req, effort: 'high' });
+  await callAI({ ...req, effort: 'low' });
+  assert.deepEqual(calls.map(c => c.body.reasoning?.effort), ['low', undefined, 'high', undefined]);
+});
+
+test('a prompt too long for the context window gets a smaller budget once, not remembered', async (t) => {
+  const calls = stubFetch(t, (url, options, n) => (n === 1
+    ? err400("This endpoint's maximum context length is 32768 tokens. However, you requested about 40000 tokens (24000 of text input, 16000 in the output).")
+    : okChat('ok')));
+  const req = { provider: 'openrouter', apiKey: 'k', model: 'fb/context', prompt: 'p' };
+  await callAI(req);
+  await callAI(req);
+  assert.deepEqual(calls.map(c => c.body.max_tokens), [16000, 4096, 16000]);
 });
 
 test('abort between attempts sends no retry', async (t) => {

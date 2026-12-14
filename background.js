@@ -1,5 +1,5 @@
 import { getSettings, saveSettings, onSettingsChanged, isFirstRun, markInitialized, customOrigins } from './lib/storage.js';
-import { callAI } from './lib/api-client.js';
+import { callAI, initRejectedTuning } from './lib/api-client.js';
 import { sendWebhook, renderTemplate, floatingOriginsForHost, isHostStillNeeded } from './lib/webhook.js';
 import {
   shouldStream, createThrottle, isRetryableError,
@@ -20,6 +20,14 @@ const FLOATING_SCRIPT_ID = 'contexthelper-floating';
 let _menuRebuildQueue = Promise.resolve();
 // tabId → { controller, requestId } of the run currently owning that tab
 const _abortControllersByTab = new Map();
+
+// Parameters a model rejected, kept for the browser session: without it every
+// worker restart would pay for the rejected request again
+const rejectedTuningReady = chrome.storage.session.get({ rejectedTuning: [] })
+  .catch(() => ({ rejectedTuning: [] }))
+  .then(({ rejectedTuning }) => initRejectedTuning(rejectedTuning, (keys) => {
+    chrome.storage.session.set({ rejectedTuning: keys }).catch(() => {});
+  }));
 
 const CHUNK_THROTTLE_MS = 100;
 // Every 20 s while a run is in flight: an extension API call resets the
@@ -666,6 +674,7 @@ async function runChat(tab, settings, buildRequest, retrySpec = null, clientId =
       if (!ended && !signal.aborted) sendHeartbeat();
     }, KEEPALIVE_INTERVAL_MS);
 
+    await rejectedTuningReady;
     const request = await buildRequest();
     if (signal.aborted) return;
 
