@@ -1,6 +1,6 @@
 import { getSettings, saveSettings, actionsSyncUsage, getDefaultActions, getDefaultTooltipSettings, getDefaultFloatingButtonSettings, getDefaultSystemPrompt, generateConfigId, generateWebhookId, generateActionId, getCachedModelList, setCachedModelList, customOrigins, exportSettings, parseSettingsExport, importSettings } from './lib/storage.js';
 import { getAvailableModels, getDefaultModel, callAI, fetchAvailableModels, getDeepLUsage, fetchDeepLTargetLanguages, normalizeBaseUrl, DEEPL_TARGET_LANGUAGES } from './lib/api-client.js';
-import { testWebhook, requestWebhookPermission, buildRestoreOrigins, originPatternForUrl, DEFAULT_WEBHOOK_TEMPLATE } from './lib/webhook.js';
+import { testWebhook, requestWebhookPermission, buildRestoreOrigins, floatingOriginsForHost, isHostStillNeeded, originPatternForUrl, DEFAULT_WEBHOOK_TEMPLATE } from './lib/webhook.js';
 import { resolveTheme, THEME_BOOT_KEY } from './lib/theme.js';
 import { shouldWarnUnknownModel, modelCacheKey, keyFingerprint, deeplLangsCacheKey, targetLangOptions } from './lib/model-list.js';
 import { createDeepLLanguageLoader, newTargetLangState, syncTargetLangState, invalidateTargetLangState } from './lib/deepl-languages.js';
@@ -194,7 +194,6 @@ async function init() {
   importFile.addEventListener('change', onImport);
 }
 
-// ── Tabs ───────────────────────────────────────────
 // Template placeholders (Actions tab): a click copies the token
 function initPlaceholderChips() {
   for (const chip of document.querySelectorAll('.placeholder-chip')) {
@@ -215,6 +214,7 @@ function initPlaceholderChips() {
   }
 }
 
+// ── Tabs ───────────────────────────────────────────
 function initTabs() {
   for (const btn of tabButtons) {
     btn.addEventListener('click', () => activateTab(btn.dataset.tab));
@@ -228,9 +228,7 @@ function activateTab(tabId) {
     btn.setAttribute('aria-selected', String(active));
   }
   for (const panel of tabPanels) {
-    const active = panel.dataset.tab === tabId;
-    panel.classList.toggle('active', active);
-    panel.hidden = !active;
+    panel.hidden = panel.dataset.tab !== tabId;
   }
   // The preview's indent is measured, which gives 0 while the tab is hidden
   if (tabId === 'appearance') updateTooltipPreview();
@@ -491,7 +489,7 @@ function addModelConfigCard(config) {
     const testedRequest = testTuple();
     // A result for a request the card no longer shows (identity, model or effort edited) is not rendered
     const showResult = (message, success) => {
-      if (testedRequest === testTuple()) showTestResultInCard(testResult, message, success);
+      if (testedRequest === testTuple()) showTestResult(testResult, message, success);
     };
 
     // Custom endpoints need a runtime grant for their origin. Request it
@@ -504,16 +502,16 @@ function addModelConfigCard(config) {
         baseUrl = normalizeBaseUrl(baseUrlInput.value);
         origin = new URL(baseUrl).origin;
       } catch (err) {
-        showTestResultInCard(testResult, err.message, false);
+        showTestResult(testResult, err.message, false);
         return;
       }
       if (!model) {
-        showTestResultInCard(testResult, 'Enter a model ID', false);
+        showTestResult(testResult, 'Enter a model ID', false);
         return;
       }
       grantedPromise = chrome.permissions.request({ origins: [origin + '/*'] }).catch(() => false);
     } else if (!apiKey) {
-      showTestResultInCard(testResult, 'Enter an API key', false);
+      showTestResult(testResult, 'Enter an API key', false);
       return;
     }
 
@@ -555,14 +553,7 @@ function addModelConfigCard(config) {
   });
 
   deleteBtn.addEventListener('click', () => {
-    if (nameInput.value.trim() === '' || confirm('Delete this model configuration?')) {
-      card.style.opacity = '0';
-      card.style.transform = 'translateY(-4px)';
-      setTimeout(() => {
-        card.remove();
-        refreshActionModelSelectors();
-      }, 150);
-    }
+    confirmCardDelete(card, nameInput, 'Delete this model configuration?', refreshActionModelSelectors);
   });
 
   // Update action selectors when name changes
@@ -574,10 +565,15 @@ function addModelConfigCard(config) {
   refreshActionModelSelectors();
 }
 
-function showTestResultInCard(el, message, success) {
-  el.textContent = message;
-  el.className = `test-result model-config-test-result ${success ? 'success' : 'error'}`;
-  el.hidden = false;
+// Unnamed cards go without a question; the card fades out before it is removed
+function confirmCardDelete(card, nameInput, question, onRemoved) {
+  if (nameInput.value.trim() !== '' && !confirm(question)) return;
+  card.style.opacity = '0';
+  card.style.transform = 'translateY(-4px)';
+  setTimeout(() => {
+    card.remove();
+    onRemoved?.();
+  }, 150);
 }
 
 // Heals a retired default within its model family (e.g. gemini-3.1-flash-lite →
@@ -749,13 +745,7 @@ function addWebhookCard(webhook) {
     await runWebhookTest(card, testBtn, testResult);
   });
 
-  deleteBtn.addEventListener('click', () => {
-    if (nameInput.value.trim() === '' || confirm('Delete this webhook?')) {
-      card.style.opacity = '0';
-      card.style.transform = 'translateY(-4px)';
-      setTimeout(() => card.remove(), 150);
-    }
-  });
+  deleteBtn.addEventListener('click', () => confirmCardDelete(card, nameInput, 'Delete this webhook?'));
 
   webhooksList.appendChild(card);
 }
@@ -843,7 +833,8 @@ async function runWebhookTest(card, testBtn, testResult) {
 
 function showTestResult(el, message, success) {
   el.textContent = message;
-  el.className = `test-result webhook-test-result ${success ? 'success' : 'error'}`;
+  el.classList.toggle('success', success);
+  el.classList.toggle('error', !success);
   el.hidden = false;
 }
 
@@ -877,28 +868,17 @@ function collectModelConfigs() {
   return configs;
 }
 
+function fillModelSelect(select, configs, selectedId) {
+  select.replaceChildren(...(configs.length
+    ? configs.map(c => new Option(c.name || '(unnamed)', c.id, false, c.id === selectedId))
+    : [new Option('(no models configured)', '')]));
+}
+
 function refreshActionModelSelectors() {
   const configs = collectModelConfigs();
   const selectors = actionsList.querySelectorAll('.action-model-config');
   for (const select of selectors) {
-    const currentValue = select.value;
-    select.textContent = '';
-
-    if (configs.length === 0) {
-      const opt = document.createElement('option');
-      opt.value = '';
-      opt.textContent = '(no models configured)';
-      select.appendChild(opt);
-    } else {
-      for (const config of configs) {
-        const opt = document.createElement('option');
-        opt.value = config.id;
-        opt.textContent = config.name || '(unnamed)';
-        if (config.id === currentValue) opt.selected = true;
-        select.appendChild(opt);
-      }
-    }
-
+    fillModelSelect(select, configs, select.value);
     syncActionCardMode(select.closest('.action-card'), configs);
   }
 }
@@ -991,13 +971,7 @@ function renderTargetLanguages(card, list) {
     saved: targetLangStates.get(card)?.saved,
     current: select.value
   });
-  select.textContent = '';
-  for (const lang of options) {
-    const opt = document.createElement('option');
-    opt.value = lang.id;
-    opt.textContent = lang.name;
-    select.appendChild(opt);
-  }
+  select.replaceChildren(...options.map(lang => new Option(lang.name, lang.id)));
   select.value = value;
 }
 
@@ -1016,7 +990,6 @@ function addActionCard(action) {
 
   const nameInput = card.querySelector('.action-name');
   const templateInput = card.querySelector('.action-template');
-  const targetLangSelect = card.querySelector('.action-target-lang');
   const displayModeSelect = card.querySelector('.action-display-mode');
   const modelConfigSelect = card.querySelector('.action-model-config');
   const shortcutSelect = card.querySelector('.action-shortcut');
@@ -1033,16 +1006,9 @@ function addActionCard(action) {
   targetLangStates.set(card, newTargetLangState(action.targetLang));
   renderTargetLanguages(card, DEEPL_TARGET_LANGUAGES);
 
-  const noneOpt = document.createElement('option');
-  noneOpt.value = '';
-  noneOpt.textContent = 'No shortcut';
-  shortcutSelect.appendChild(noneOpt);
+  shortcutSelect.add(new Option('No shortcut', ''));
   for (const slot of SHORTCUT_SLOTS) {
-    const opt = document.createElement('option');
-    opt.value = slot;
-    opt.textContent = slotLabel(slot);
-    if (slot === action.shortcutSlot) opt.selected = true;
-    shortcutSelect.appendChild(opt);
+    shortcutSelect.add(new Option(slotLabel(slot), slot, false, slot === action.shortcutSlot));
   }
 
   // A slot binds to one action — picking a taken slot steals it (radio-like);
@@ -1056,33 +1022,14 @@ function addActionCard(action) {
 
   // Populate model config selector
   const configs = collectModelConfigs();
-  if (configs.length === 0) {
-    const opt = document.createElement('option');
-    opt.value = '';
-    opt.textContent = '(no models configured)';
-    modelConfigSelect.appendChild(opt);
-  } else {
-    for (const config of configs) {
-      const opt = document.createElement('option');
-      opt.value = config.id;
-      opt.textContent = config.name || '(unnamed)';
-      if (config.id === action.modelConfigId) opt.selected = true;
-      modelConfigSelect.appendChild(opt);
-    }
-  }
+  fillModelSelect(modelConfigSelect, configs, action.modelConfigId);
 
   syncActionCardMode(card, configs);
   modelConfigSelect.addEventListener('change', () => {
     syncActionCardMode(card, collectModelConfigs());
   });
 
-  deleteBtn.addEventListener('click', () => {
-    if (card.querySelector('.action-name').value.trim() === '' || confirm('Delete this action?')) {
-      card.style.opacity = '0';
-      card.style.transform = 'translateY(-4px)';
-      setTimeout(() => card.remove(), 150);
-    }
-  });
+  deleteBtn.addEventListener('click', () => confirmCardDelete(card, nameInput, 'Delete this action?'));
 
   // Drag & drop — only armed when grabbed via the dedicated handle
   const dragHandle = card.querySelector('.action-drag-handle');
@@ -1104,7 +1051,6 @@ function onDragStart(e) {
   draggedCard = e.currentTarget;
   draggedCard.classList.add('dragging');
   e.dataTransfer.effectAllowed = 'move';
-  // Required for Firefox
   e.dataTransfer.setData('text/plain', '');
 }
 
@@ -1342,18 +1288,10 @@ function updateFloatingPreview() {
 }
 
 function refreshFloatingActionSelect(selectedId) {
-  floatingAction.textContent = '';
-  const none = document.createElement('option');
-  none.value = '';
-  none.textContent = '(no action pinned)';
-  floatingAction.appendChild(none);
-  for (const action of collectActions()) {
-    const opt = document.createElement('option');
-    opt.value = action.id;
-    opt.textContent = action.name;
-    if (action.id === selectedId) opt.selected = true;
-    floatingAction.appendChild(opt);
-  }
+  floatingAction.replaceChildren(
+    new Option('(no action pinned)', ''),
+    ...collectActions().map(a => new Option(a.name, a.id, false, a.id === selectedId))
+  );
 }
 
 function renderFloatingDomains(domains) {
@@ -1388,19 +1326,13 @@ async function removeFloatingDomain(host) {
   const { floatingButtonSettings: fb, webhooks, modelConfigs } = await getSettings();
   const domains = (fb.domains || []).filter(d => d !== host);
   await saveSettings({ floatingButtonSettings: { ...fb, domains } });
-  const usedByWebhook = (webhooks || []).some(w => {
-    try { return new URL(w.url).hostname.toLowerCase() === host; } catch { return false; }
+  const needed = isHostStillNeeded(host, {
+    manifestHosts: chrome.runtime.getManifest().host_permissions,
+    webhookUrls: webhooks.map(w => w.url),
+    customOrigins: customOrigins(modelConfigs)
   });
-  // Removing a host covered by a required manifest pattern would subtract it
-  // from the active set and break API fetches (see onSave)
-  const isApiHost = chrome.runtime.getManifest().host_permissions
-    .some(pattern => pattern.includes(`//${host}/`));
-  // A custom model endpoint on this host still needs its grant
-  const usedByCustom = customOrigins(modelConfigs).some(pattern => new URL(pattern).hostname === host);
-  if (!usedByWebhook && !isApiHost && !usedByCustom) {
-    try {
-      await chrome.permissions.remove({ origins: [`https://${host}/*`, `http://${host}/*`] });
-    } catch { /* keep the grant */ }
+  if (!needed) {
+    try { await chrome.permissions.remove({ origins: floatingOriginsForHost(host) }); } catch { /* keep the grant */ }
   }
   renderFloatingDomains(domains);
 }
@@ -1457,7 +1389,7 @@ async function onSave() {
   // Domains read from the rendered chips — the storage read comes only after
   // an await, which would forfeit the click gesture
   const domainOrigins = [...floatingDomainsList.querySelectorAll('.floating-domain-chip > span:first-child')]
-    .flatMap(el => [`https://${el.textContent}/*`, `http://${el.textContent}/*`]);
+    .flatMap(el => floatingOriginsForHost(el.textContent));
   const allSitesPromise = (async () => {
     let granted = true;
     if (wantAllSites && !floatingAllSitesStored) {
@@ -1570,7 +1502,7 @@ async function onImport() {
     const saved = await getSettings();
     const origins = buildRestoreOrigins({
       manifestHosts: chrome.runtime.getManifest().host_permissions,
-      domains: saved.floatingButtonSettings.domains.flatMap(d => [`https://${d}/*`, `http://${d}/*`]),
+      domains: saved.floatingButtonSettings.domains.flatMap(floatingOriginsForHost),
       webhookUrls: saved.webhooks.map(w => w.url),
       customOrigins: customOrigins(saved.modelConfigs)
     });

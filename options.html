@@ -44,9 +44,9 @@
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="actions">Actions</button>
     </nav>
 
-    <main class="main">
+    <main>
       <!-- Tab: Models -->
-      <div class="tab-panel active" role="tabpanel" data-tab="models">
+      <div class="tab-panel" role="tabpanel" data-tab="models">
         <section class="card">
           <div class="card-header">
             <div>
@@ -298,7 +298,7 @@
   <template id="modelConfigTemplate">
     <div class="model-config-card">
       <div class="model-config-header">
-        <input type="text" class="input model-config-name" placeholder="e.g. Claude Sonnet" data-field="name">
+        <input type="text" class="input model-config-name" placeholder="e.g. Claude Sonnet">
         <button type="button" class="btn-icon model-config-delete" title="Delete model">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
@@ -376,7 +376,7 @@
   <template id="webhookTemplate">
     <div class="webhook-card">
       <div class="webhook-header">
-        <input type="text" class="input webhook-name" placeholder="e.g. Notion - Reading Notes" data-field="name">
+        <input type="text" class="input webhook-name" placeholder="e.g. Notion - Reading Notes">
         <button type="button" class="btn-icon webhook-delete" title="Delete webhook">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
@@ -385,7 +385,7 @@
       </div>
       <div class="webhook-body">
         <div class="webhook-url-row">
-          <div class="field webhook-method-field">
+          <div class="field">
             <label class="field-label">Method</label>
             <select class="input input-select webhook-method">
               <option value="POST">POST</option>
@@ -393,7 +393,7 @@
               <option value="PATCH">PATCH</option>
             </select>
           </div>
-          <div class="field webhook-url-field">
+          <div class="field">
             <label class="field-label">URL</label>
             <input type="url" class="input webhook-url" placeholder="https://api.example.com/endpoint">
           </div>
@@ -443,24 +443,24 @@
         </svg>
       </div>
       <div class="action-fields">
-        <input type="text" class="input action-name" placeholder="Action name" data-field="name">
-        <textarea class="input action-template" placeholder="Template (use {{text}} as placeholder)" rows="3" data-field="template"></textarea>
-        <select class="input input-select action-target-lang" data-field="targetLang" title="Translation target language" hidden></select>
+        <input type="text" class="input action-name" placeholder="Action name">
+        <textarea class="input action-template" placeholder="Template (use {{text}} as placeholder)" rows="3"></textarea>
+        <select class="input input-select action-target-lang" title="Translation target language" hidden></select>
         <div class="action-meta-row">
           <div class="action-page-row">
-            <label class="checkbox-label action-page-context" title="Also send the paragraphs around the selection, with the page title and URL, as background for the model">
+            <label class="checkbox-label" title="Also send the paragraphs around the selection, with the page title and URL, as background for the model">
               <input type="checkbox" class="action-include-page">
               <span>Page context</span>
             </label>
           </div>
-          <select class="input input-select action-model-config" data-field="modelConfigId" title="Model to use">
+          <select class="input input-select action-model-config" title="Model to use">
           </select>
-          <select class="input input-select action-display-mode" data-field="displayMode" title="Result display mode">
+          <select class="input input-select action-display-mode" title="Result display mode">
             <option value="auto">Auto</option>
             <option value="tooltip">Tooltip</option>
             <option value="insert">Insert text</option>
           </select>
-          <select class="input input-select action-shortcut" data-field="shortcutSlot" title="Keyboard shortcut">
+          <select class="input input-select action-shortcut" title="Keyboard shortcut">
           </select>
         </div>
       </div>

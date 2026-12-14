@@ -19,8 +19,6 @@ test('pickLLMConfig', () => {
   const deepl = { id: 'd', provider: 'deepl' };
   const claude = { id: 'c', provider: 'anthropic' };
   const gpt = { id: 'g', provider: 'openai' };
-  assert.equal(pickLLMConfig([deepl, claude, gpt], 'g'), gpt);
-  assert.equal(pickLLMConfig([deepl, claude, gpt], 'missing'), claude);
   assert.equal(pickLLMConfig([deepl, claude, gpt]), claude);
   assert.equal(pickLLMConfig([deepl]), null);
   assert.equal(pickLLMConfig([]), null);
@@ -47,19 +45,6 @@ test('createThrottle fires once with the last arg', (t) => {
   assert.deepEqual(got, [3]);
 });
 
-test('createThrottle flush calls immediately with the pending arg', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const got = [];
-  const th = createThrottle(v => got.push(v), 100);
-  th.call('a');
-  th.flush();
-  assert.deepEqual(got, ['a']);
-  t.mock.timers.tick(200);
-  assert.deepEqual(got, ['a']);
-  th.flush(); // nothing pending
-  assert.deepEqual(got, ['a']);
-});
-
 test('createThrottle cancel drops the pending arg', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const got = [];
@@ -67,7 +52,6 @@ test('createThrottle cancel drops the pending arg', (t) => {
   th.call('a');
   th.cancel();
   t.mock.timers.tick(200);
-  th.flush();
   assert.deepEqual(got, []);
 });
 

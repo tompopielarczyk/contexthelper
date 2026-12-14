@@ -9,8 +9,6 @@
 
 :root {
   --orange-50: #fff7ed;
-  --orange-100: #ffedd5;
-  --orange-200: #fed7aa;
   --orange-300: #fdba74;
   --orange-400: #fb923c;
   --orange-500: #f97316;
@@ -31,7 +29,6 @@
 
   --red-500: #ef4444;
   --red-50: #fef2f2;
-  --green-500: #22c55e;
   --green-50: #f0fdf4;
   --green-700: #15803d;
   --red-700: #b91c1c;
@@ -71,6 +68,11 @@ body {
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
+}
+
+/* Author display rules on a class would otherwise beat the UA [hidden] rule */
+[hidden] {
+  display: none !important;
 }
 
 /* ── Page Layout ───────────────────────────────────── */
@@ -359,11 +361,6 @@ body {
   animation: spin 0.5s linear infinite;
 }
 
-/* hidden attribute must win over any display rule */
-.btn-spinner[hidden] {
-  display: none;
-}
-
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
@@ -395,14 +392,16 @@ body {
   min-height: 60px;
 }
 
-/* ── Model Configs ─────────────────────────────────── */
-.model-configs-list {
+/* ── Model and webhook cards ───────────────────────── */
+.model-configs-list,
+.webhooks-list {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.model-config-card {
+.model-config-card,
+.webhook-card {
   padding: 16px;
   background: var(--gray-50);
   border: 1px solid var(--gray-200);
@@ -411,24 +410,28 @@ body {
   transition: border-color 0.15s;
 }
 
-.model-config-card:hover {
+.model-config-card:hover,
+.webhook-card:hover {
   border-color: var(--gray-300);
 }
 
-.model-config-header {
+.model-config-header,
+.webhook-header {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
 }
 
-.model-config-name {
+.model-config-name,
+.webhook-name {
   font-weight: 600;
   font-size: 14px;
   flex: 1;
 }
 
-.model-config-body {
+.model-config-body,
+.webhook-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -445,7 +448,10 @@ body {
   margin-bottom: 0;
 }
 
-.model-config-delete:hover {
+.model-config-delete:hover,
+.webhook-delete:hover,
+.webhook-header-delete:hover,
+.action-delete:hover {
   color: var(--red-500) !important;
   background: var(--red-50) !important;
 }
@@ -545,11 +551,6 @@ body {
 .action-delete {
   flex-shrink: 0;
   margin-top: 4px;
-}
-
-.action-delete:hover {
-  color: var(--red-500) !important;
-  background: var(--red-50) !important;
 }
 
 /* ── Footer ────────────────────────────────────────── */
@@ -774,16 +775,6 @@ body {
   box-shadow: 0 1px 3px rgba(0,0,0,0.2);
 }
 
-.input-range::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--orange-500);
-  cursor: pointer;
-  border: 2px solid #fff;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.2);
-}
-
 .range-value {
   font-family: var(--font-mono);
   font-size: 13px;
@@ -800,13 +791,10 @@ body {
   gap: 8px;
 }
 
-.action-page-row[hidden] {
-  display: none;
-}
-
 /* The three selects share the row and stretch to the card's full width */
 .action-display-mode,
-.action-model-config {
+.action-model-config,
+.action-shortcut {
   flex: 1;
   width: auto;
   min-width: 120px;
@@ -841,32 +829,19 @@ html[data-theme="dark"] {
 
 [data-theme="dark"] body {
   background: #0b0f19;
-  color: var(--gray-800);
 }
 
 [data-theme="dark"] .card {
   background: #1a1f2e;
-  border-color: var(--gray-200);
 }
 
 [data-theme="dark"] .input {
   background-color: var(--gray-100);
-  border-color: var(--gray-200);
   color: var(--gray-800);
 }
 
-[data-theme="dark"] .input::placeholder {
-  color: var(--gray-300);
-}
-
 [data-theme="dark"] .input:focus {
-  border-color: var(--orange-400);
   box-shadow: 0 0 0 3px rgba(var(--orange-500-rgb), 0.2);
-}
-
-[data-theme="dark"] .input-select {
-  background-image: url("data:image/svg+xml,%3Csvg width='12' height='8' viewBox='0 0 12 8' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1.5L6 6.5L11 1.5' stroke='%239CA3AF' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-color: var(--gray-100);
 }
 
 [data-theme="dark"] .input-select option {
@@ -875,37 +850,17 @@ html[data-theme="dark"] {
 }
 
 [data-theme="dark"] .model-config-card,
+[data-theme="dark"] .webhook-card,
 [data-theme="dark"] .action-card {
   background: var(--gray-100);
-  border-color: var(--gray-200);
-}
-
-[data-theme="dark"] .model-config-card:hover,
-[data-theme="dark"] .action-card:hover {
-  border-color: var(--gray-300);
 }
 
 [data-theme="dark"] .footer {
   background: rgba(11, 15, 25, 0.9);
-  border-top-color: var(--gray-200);
-}
-
-[data-theme="dark"] .btn-secondary {
-  background: var(--gray-100);
-  color: var(--gray-700);
-  border-color: var(--gray-200);
-}
-
-[data-theme="dark"] .btn-secondary:hover {
-  background: var(--gray-200);
 }
 
 [data-theme="dark"] .btn-ghost:hover {
   background: var(--gray-200);
-}
-
-[data-theme="dark"] .btn-dashed {
-  border-color: var(--gray-200);
 }
 
 [data-theme="dark"] .btn-dashed:hover {
@@ -917,15 +872,7 @@ html[data-theme="dark"] {
   background: var(--gray-200);
 }
 
-[data-theme="dark"] .input-range {
-  background: var(--gray-200);
-}
-
 [data-theme="dark"] .input-range::-webkit-slider-thumb {
-  border-color: var(--gray-100);
-}
-
-[data-theme="dark"] .input-range::-moz-range-thumb {
   border-color: var(--gray-100);
 }
 
@@ -976,54 +923,12 @@ html[data-theme="dark"] {
   border-radius: var(--radius-sm);
 }
 
-.tab-panel[hidden] {
-  display: none;
-}
-
 [data-theme="dark"] .tab-btn.active {
   color: var(--orange-400);
   border-bottom-color: var(--orange-400);
 }
 
 /* ── Webhooks ──────────────────────────────────────── */
-.webhooks-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.webhook-card {
-  padding: 16px;
-  background: var(--gray-50);
-  border: 1px solid var(--gray-200);
-  border-radius: var(--radius);
-  animation: fadeIn 0.2s ease-out;
-  transition: border-color 0.15s;
-}
-
-.webhook-card:hover {
-  border-color: var(--gray-300);
-}
-
-.webhook-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.webhook-name {
-  font-weight: 600;
-  font-size: 14px;
-  flex: 1;
-}
-
-.webhook-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 .webhook-body > .field {
   margin-bottom: 0;
 }
@@ -1069,28 +974,9 @@ html[data-theme="dark"] {
   height: 30px;
 }
 
-.webhook-header-delete:hover {
-  color: var(--red-500) !important;
-  background: var(--red-50) !important;
-}
-
 .webhook-add-header {
   padding: 4px 10px;
   font-size: 12px;
-}
-
-.webhook-delete:hover {
-  color: var(--red-500) !important;
-  background: var(--red-50) !important;
-}
-
-[data-theme="dark"] .webhook-card {
-  background: var(--gray-100);
-  border-color: var(--gray-200);
-}
-
-[data-theme="dark"] .webhook-card:hover {
-  border-color: var(--gray-300);
 }
 
 .webhook-payload-template {
@@ -1110,11 +996,6 @@ html[data-theme="dark"] {
   color: var(--orange-600);
 }
 
-/* .field-hint's display:block beats the UA [hidden] rule — restore it */
-.field-hint[hidden] {
-  display: none;
-}
-
 .model-config-model-hint,
 .model-config-model-warn {
   text-align: right;
@@ -1126,17 +1007,6 @@ html[data-theme="dark"] {
   background: var(--gray-100);
   padding: 1px 3px;
   border-radius: 3px;
-}
-
-/* Action shortcut dropdown — mirrors action-model-config */
-.action-shortcut {
-  flex: 1;
-  width: auto;
-  min-width: 120px;
-  padding: 4px 28px 4px 8px;
-  font-size: 12px;
-  color: var(--gray-500);
-  background-position: right 6px center;
 }
 
 .shortcuts-hint {
@@ -1343,11 +1213,6 @@ html[data-theme="dark"] {
   padding: 0;
 }
 
-/* display: grid would defeat the hidden attribute (author styles beat UA [hidden]) */
-.emoji-picker[hidden] {
-  display: none;
-}
-
 .emoji-picker {
   position: absolute;
   top: calc(100% + 6px);
@@ -1380,14 +1245,6 @@ html[data-theme="dark"] {
 
 [data-theme="dark"] .emoji-picker {
   background: #1a1f2e;
-}
-
-/* Conditional visibility (JS sets hidden) — explicit rules because the
-   display: flex/inline-flex on these classes would beat the UA [hidden] style */
-.setting-row[hidden],
-.floating-domains-field[hidden],
-.floating-preview[hidden] {
-  display: none;
 }
 
 .floating-domains-list {
@@ -1427,7 +1284,7 @@ html[data-theme="dark"] {
 }
 
 .floating-domain-remove:hover {
-  color: var(--red-600, #dc2626);
+  color: #dc2626;
   background: var(--gray-200);
 }
 
@@ -1527,7 +1384,7 @@ html[data-theme="dark"] {
 }
 
 .placeholder-chip.copied {
-  color: var(--green-600, #16a34a);
+  color: #16a34a;
   border-color: currentColor;
 }
 
@@ -1553,7 +1410,7 @@ html[data-theme="dark"] .placeholder-help-note code {
 }
 
 .actions-usage.over {
-  color: var(--red-600, #dc2626);
+  color: #dc2626;
   font-weight: 500;
 }
 

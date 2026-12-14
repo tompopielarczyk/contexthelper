@@ -35,7 +35,9 @@
     return el.tagName === 'TEXTAREA' || el.tagName === 'INPUT';
   }
 
-  function captureSelectionRect(event) {
+  // `control`: the element whose own selection counts when the page has none
+  // (a selection inside input/textarea is not in window.getSelection())
+  function captureSelectionRect(control) {
     const sel = window.getSelection();
     if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
       const rect = sel.getRangeAt(0).getBoundingClientRect();
@@ -44,37 +46,19 @@
         return;
       }
     }
-
-    // Selection inside input/textarea is not represented by window.getSelection().
-    const target = event?.target;
-    const control = isTextControl(target) ? target : null;
-    if (control && control.selectionStart != null && control.selectionEnd != null && control.selectionEnd > control.selectionStart) {
+    // (null offsets, e.g. a checkbox or an email input, compare as false)
+    if (isTextControl(control) && control.selectionEnd > control.selectionStart) {
       lastSelectionRect = control.getBoundingClientRect();
     }
   }
 
   // Capture selection position on mouseup (before context menu clears it)
-  document.addEventListener('mouseup', captureSelectionRect);
+  // and on contextmenu for right-click
+  document.addEventListener('mouseup', (e) => captureSelectionRect(e.target));
+  document.addEventListener('contextmenu', (e) => captureSelectionRect(e.target));
 
-  // Also capture on contextmenu for right-click
-  document.addEventListener('contextmenu', captureSelectionRect);
-
-  // Capture selection present at injection time (script loads after context menu click)
-  function captureInitialSelection() {
-    const sel = window.getSelection();
-    if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
-      const rect = sel.getRangeAt(0).getBoundingClientRect();
-      if (rect && (rect.width > 0 || rect.height > 0)) {
-        lastSelectionRect = rect;
-        return;
-      }
-    }
-    const activeEl = document.activeElement;
-    if (isTextControl(activeEl) && activeEl.selectionStart != null && activeEl.selectionEnd != null && activeEl.selectionEnd > activeEl.selectionStart) {
-      lastSelectionRect = activeEl.getBoundingClientRect();
-    }
-  }
-  captureInitialSelection();
+  // Selection present at injection time (script loads after context menu click)
+  captureSelectionRect(document.activeElement);
 
   chrome.runtime.onMessage.addListener((message) => {
     const ts = message.tooltipSettings;
@@ -157,6 +141,7 @@
         if (activeRequestId === null || message.requestId !== activeRequestId) return;
         activeRequestId = null;
         clearCompletionWatchdog();
+        activeSelectionSnapshot = null; // a retry's START takes a new one
         const position = getStreamingPosition();
         hideOverlay();
         showErrorTooltip(message.message, ts, {
@@ -300,6 +285,35 @@
     }
   }
 
+  function createCloseButton(onClick, title = '') {
+    const btn = document.createElement('button');
+    btn.className = 'cmn-btn cmn-btn-close';
+    btn.textContent = '\u2715';
+    btn.title = title;
+    btn.addEventListener('click', () => onClick());
+    return btn;
+  }
+
+  // Shows the outcome on the button itself for a moment
+  function createCopyButton(text, label, className) {
+    const btn = document.createElement('button');
+    btn.className = `cmn-btn ${className}`;
+    btn.textContent = label;
+    btn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = 'Copied!';
+      } catch {
+        btn.textContent = 'Error!';
+      }
+      const resetTimer = setTimeout(() => {
+        if (btn.isConnected) btn.textContent = label;
+      }, 1500);
+      activeCleanups.push(() => clearTimeout(resetTimer));
+    });
+    return btn;
+  }
+
   function showLoading(ts) {
     ensureShadowHost();
     hideOverlay();
@@ -315,11 +329,8 @@
     const label = document.createElement('span');
     label.textContent = 'Processing...';
 
-    const closeBtn = document.createElement('button');
-    closeBtn.className = 'cmn-btn cmn-btn-close cmn-loading-close';
-    closeBtn.textContent = '\u2715';
-    closeBtn.title = 'Cancel';
-    closeBtn.addEventListener('click', cancelActiveRun);
+    const closeBtn = createCloseButton(cancelActiveRun, 'Cancel');
+    closeBtn.classList.add('cmn-loading-close');
 
     el.appendChild(spinner);
     el.appendChild(label);
@@ -448,11 +459,7 @@
       const size = tooltipBox(el, ts);
       applyTooltipStyles(el, ts);
 
-      const closeBtn = document.createElement('button');
-      closeBtn.className = 'cmn-btn cmn-btn-close';
-      closeBtn.textContent = '\u2715';
-      closeBtn.title = 'Stop';
-      closeBtn.addEventListener('click', cancelActiveRun);
+      const closeBtn = createCloseButton(cancelActiveRun, 'Stop');
 
       const content = document.createElement('div');
       content.className = 'cmn-content cmn-stream-content';
@@ -525,10 +532,7 @@
     const pos = position || getPosition(ts?.position, size);
     applyTooltipStyles(el, ts);
 
-    const closeBtn = document.createElement('button');
-    closeBtn.className = 'cmn-btn cmn-btn-close';
-    closeBtn.textContent = '\u2715';
-    closeBtn.addEventListener('click', () => hideOverlay());
+    const closeBtn = createCloseButton(hideOverlay);
 
     const content = document.createElement('div');
     content.className = 'cmn-content';
@@ -537,21 +541,7 @@
     const actions = document.createElement('div');
     actions.className = 'cmn-actions';
 
-    const copyBtn = document.createElement('button');
-    copyBtn.className = 'cmn-btn cmn-btn-primary';
-    copyBtn.textContent = 'Copy';
-    copyBtn.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(text);
-        copyBtn.textContent = 'Copied!';
-      } catch {
-        copyBtn.textContent = 'Error!';
-      }
-      const resetTimer = setTimeout(() => {
-        if (copyBtn.isConnected) copyBtn.textContent = 'Copy';
-      }, 1500);
-      activeCleanups.push(() => clearTimeout(resetTimer));
-    });
+    const copyBtn = createCopyButton(text, 'Copy', 'cmn-btn-primary');
 
     const refineControls = refine ? createRefineControls(refine, ts) : null;
     if (refineControls) actions.appendChild(refineControls.menu);
@@ -703,7 +693,7 @@
     // rect from the live selection first. Then store both before focusing the
     // input: focus moves the page selection, and mouseup inside the overlay
     // re-runs captureSelectionRect
-    captureInitialSelection();
+    captureSelectionRect(document.activeElement);
     const anchorRect = lastSelectionRect;
     const text = selectionText;
 
@@ -781,11 +771,7 @@
     const el = document.createElement('div');
     el.className = 'cmn-overlay cmn-tooltip cmn-error';
 
-    const closeBtn = document.createElement('button');
-    closeBtn.className = 'cmn-btn cmn-btn-close';
-    closeBtn.textContent = '\u2715';
-    closeBtn.addEventListener('click', () => hideOverlay());
-    el.appendChild(closeBtn);
+    el.appendChild(createCloseButton(hideOverlay));
 
     if (partialText) {
       const partial = document.createElement('div');
@@ -804,22 +790,7 @@
       actions.className = 'cmn-actions';
 
       if (partialText) {
-        const copyBtn = document.createElement('button');
-        copyBtn.className = 'cmn-btn cmn-btn-send';
-        copyBtn.textContent = 'Copy partial';
-        copyBtn.addEventListener('click', async () => {
-          try {
-            await navigator.clipboard.writeText(partialText);
-            copyBtn.textContent = 'Copied!';
-          } catch {
-            copyBtn.textContent = 'Error!';
-          }
-          const resetTimer = setTimeout(() => {
-            if (copyBtn.isConnected) copyBtn.textContent = 'Copy partial';
-          }, 1500);
-          activeCleanups.push(() => clearTimeout(resetTimer));
-        });
-        actions.appendChild(copyBtn);
+        actions.appendChild(createCopyButton(partialText, 'Copy partial', 'cmn-btn-send'));
       }
 
       if (retry) {
@@ -1012,7 +983,9 @@
     if (!floatingActive()) return;
     clearTimeout(floatingTimer);
     hideFloatingButton();
-    if (!getFloatingSelectionText()) return;
+    // Cheap check only (runs on every selectionchange while dragging);
+    // showFloatingButton validates the selection
+    if (window.getSelection()?.isCollapsed !== false) return;
     const delay = Number.isFinite(floatingSettings.delayMs) ? floatingSettings.delayMs : 800;
     floatingTimer = setTimeout(showFloatingButton, Math.max(delay, 50));
   }
@@ -1426,6 +1399,11 @@
         all: initial;
       }
 
+      /* Author display rules on a class would otherwise beat the UA [hidden] rule */
+      [hidden] {
+        display: none !important;
+      }
+
       .cmn-overlay {
         position: fixed;
         pointer-events: auto;
@@ -1538,10 +1516,6 @@
         background: currentColor;
         opacity: 0.6;
         animation: cmn-blink 1s steps(1) infinite;
-      }
-
-      .cmn-caret[hidden] {
-        display: none;
       }
 
       @keyframes cmn-blink {
@@ -1726,11 +1700,6 @@
         box-shadow: 0 4px 12px rgba(0,0,0,0.15);
       }
 
-      /* display: flex above beats the UA [hidden] rule — restore it (CLAUDE.md pitfall) */
-      .cmn-send-menu[hidden] {
-        display: none;
-      }
-
       /* Follow-up input row above the actions. Fixed height, so only
          .cmn-content shrinks and scrolls. */
       .cmn-refine {
@@ -1738,11 +1707,6 @@
         flex-direction: column;
         flex-shrink: 0;
         margin-bottom: 8px;
-      }
-
-      /* display: flex above beats the UA [hidden] rule — restore it (CLAUDE.md pitfall) */
-      .cmn-refine[hidden] {
-        display: none;
       }
 
       /* "Refine ▾" sits at the left end of the actions row; Send/Copy stay right */
@@ -1854,11 +1818,6 @@
         border-radius: 10px;
         padding: 8px;
         box-shadow: 0 4px 16px rgba(0,0,0,0.18);
-      }
-
-      /* display: flex above beats the UA [hidden] rule — restore it (CLAUDE.md pitfall) */
-      .cmn-ask[hidden] {
-        display: none;
       }
 
       .cmn-ask-input {

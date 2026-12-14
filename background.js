@@ -1,6 +1,6 @@
 import { getSettings, saveSettings, onSettingsChanged, isFirstRun, markInitialized, customOrigins } from './lib/storage.js';
 import { callAI } from './lib/api-client.js';
-import { sendWebhook, renderTemplate } from './lib/webhook.js';
+import { sendWebhook, renderTemplate, floatingOriginsForHost, isHostStillNeeded } from './lib/webhook.js';
 import {
   shouldStream, createThrottle, isRetryableError,
   ASK_ACTION_ID, pickLLMConfig, resolveActionConfig, sanitizeConversation, buildRefineMessages,
@@ -237,10 +237,6 @@ async function blockSensitiveMenuSelection(info, tab, settings) {
   return true;
 }
 
-function floatingOriginsForHost(host) {
-  return [`https://${host}/*`, `http://${host}/*`];
-}
-
 // Context-menu toggle: opt the current domain in or out of the floating button.
 async function handleFloatingToggle(info, tab) {
   let host;
@@ -268,19 +264,12 @@ async function handleFloatingToggle(info, tab) {
 
   if (fb.domains.includes(host)) {
     await saveSettings({ floatingButtonSettings: { ...fb, domains: fb.domains.filter(d => d !== host) } });
-    // Revoke the origin unless a webhook still needs it (webhook grants use the
-    // same per-origin patterns).
-    const usedByWebhook = (settings.webhooks || []).some(w => {
-      try { return new URL(w.url).hostname.toLowerCase() === host; } catch { return false; }
+    const needed = isHostStillNeeded(host, {
+      manifestHosts: chrome.runtime.getManifest().host_permissions,
+      webhookUrls: settings.webhooks.map(w => w.url),
+      customOrigins: customOrigins(settings.modelConfigs)
     });
-    // Removing a host covered by a required manifest pattern would subtract
-    // it from the active set and break API fetches (Chromium pattern-set
-    // subtraction — same pitfall as the all-sites untoggle in options.js)
-    const isApiHost = chrome.runtime.getManifest().host_permissions
-      .some(pattern => pattern.includes(`//${host}/`));
-    // A custom model endpoint on this host still needs its grant
-    const usedByCustom = customOrigins(settings.modelConfigs).some(pattern => new URL(pattern).hostname === host);
-    if (!usedByWebhook && !isApiHost && !usedByCustom) {
+    if (!needed) {
       try { await chrome.permissions.remove({ origins: floatingOriginsForHost(host) }); } catch { /* keep the grant */ }
     }
     return;
@@ -499,13 +488,9 @@ async function syncFloatingButtonRegistration() {
 }
 
 async function handleCommand(command, tab) {
-  if (command === ASK_COMMAND) {
-    await handleAskCommand(tab);
-    return;
-  }
-
+  const isAsk = command === ASK_COMMAND;
   const slot = COMMAND_SLOT_RE.exec(command)?.[1];
-  if (!slot) return;
+  if (!isAsk && !slot) return;
 
   if (!tab?.id) {
     // onCommand passes tab since Chrome 117 — query is the fallback
@@ -514,8 +499,8 @@ async function handleCommand(command, tab) {
   if (!tab?.id) return;
 
   const settings = await getSettings();
-  const action = (settings.actions || []).find(a => a.shortcutSlot === slot);
-  if (!action) return;
+  const action = isAsk ? null : settings.actions.find(a => a.shortcutSlot === slot);
+  if (!isAsk && !action) return;
 
   const selection = await getSelectionFromTab(tab.id);
   if (!selection) return; // restricted page (chrome://, Web Store, ...)
@@ -530,29 +515,11 @@ async function handleCommand(command, tab) {
     return;
   }
 
-  await runAction(action, { selectionText: selection.text, editable: selection.editable }, tab, settings);
-}
-
-async function handleAskCommand(tab) {
-  if (!tab?.id) {
-    [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (isAsk) {
+    await showAskPrompt(tab, selection.text, settings);
+  } else {
+    await runAction(action, { selectionText: selection.text, editable: selection.editable }, tab, settings);
   }
-  if (!tab?.id) return;
-
-  const settings = await getSettings();
-  const selection = await getSelectionFromTab(tab.id);
-  if (!selection) return; // restricted page
-
-  if (selection.sensitive) {
-    await showTabNotice(tab.id, SENSITIVE_FIELD_MESSAGE, settings);
-    return;
-  }
-  if (!selection.text.trim()) {
-    await showTabNotice(tab.id, 'Select some text first', settings);
-    return;
-  }
-
-  await showAskPrompt(tab, selection.text, settings);
 }
 
 const ASK_NEEDS_LLM_MESSAGE = 'Ask needs an LLM model — add one in the extension settings (DeepL cannot answer questions)';
@@ -773,7 +740,6 @@ async function runChat(tab, settings, buildRequest, retrySpec = null, clientId =
     throttle?.cancel();
     stopHeartbeat();
 
-    const conversationBase = messages?.length ? messages : [{ role: 'user', content: prompt }];
     // DeepL never sees the <text> fence; an LLM may echo it around the answer
     const result = isDeepL ? rawResult : stripEchoedFence(rawResult);
 
@@ -789,7 +755,7 @@ async function runChat(tab, settings, buildRequest, retrySpec = null, clientId =
       sourceText: meta.sourceText,
       // DeepL has no conversation to continue
       // (too long to refine later → null, and the tooltip shows no Refine)
-      conversation: isDeepL ? null : resultConversation(conversationBase, result),
+      conversation: isDeepL ? null : resultConversation(messages, result),
       // Send-button data: names only for the menu, payload fields for SEND_WEBHOOK
       // (timestamp is stamped by the background at delivery time)
       webhooks: (settings.webhooks || []).map(w => ({ id: w.id, name: w.name })),
@@ -845,13 +811,18 @@ async function runSelectionProbe(tabId, { frameId = null, withContext = false } 
 
 /**
  * The selection for the keyboard paths: `{ text, editable, sensitive }`, or
- * null on a restricted page. `sensitive` = a password or payment field has
- * focus (its text is never read).
+ * null on a restricted page. `sensitive` = a password or payment field
+ * holds the selection (its text is never read).
  */
 async function getSelectionFromTab(tabId) {
   const probe = await runSelectionProbe(tabId);
   if (!probe) return null;
   return { text: probe.text || '', editable: !!probe.editable, sensitive: !!probe.sensitive };
+}
+
+function windowAroundCollapsed(text, start, end) {
+  const c = collapseWhitespace(text, start, end);
+  return windowAround(c.text, c.start, c.end);
 }
 
 /**
@@ -860,11 +831,6 @@ async function getSelectionFromTab(tabId) {
  * Restricted pages fall back to '' context and the tab's title/url; a
  * sensitive field gives '' context.
  */
-function windowAroundCollapsed(text, start, end) {
-  const c = collapseWhitespace(text, start, end);
-  return windowAround(c.text, c.start, c.end);
-}
-
 async function getPageContext(tab) {
   const fallback = { context: '', pageTitle: tab.title || '', pageUrl: tab.url || '' };
   const r = await runSelectionProbe(tab.id, { withContext: true });

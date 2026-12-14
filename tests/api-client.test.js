@@ -330,11 +330,12 @@ test('external abort rejects with AbortError', async (t) => {
   );
 });
 
-test('streaming request sets stream and uses the Gemini SSE endpoint', async (t) => {
+test('streaming Gemini request uses the SSE endpoint, without a stream field', async (t) => {
   const calls = stubFetch(t, () => streamResponse([sse({ candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] })]));
   const result = await callAI({ provider: 'google', apiKey: 'k', model: 'gm', prompt: 'p', onDelta: () => {} });
   assert.equal(result, 'ok');
   assert.match(calls[0].url, /\/gm:streamGenerateContent\?alt=sse$/);
+  assert.equal('stream' in calls[0].body, false); // the endpoint streams, not a body field
 });
 
 test('non-OK streaming response keeps the JSON error path', async (t) => {
