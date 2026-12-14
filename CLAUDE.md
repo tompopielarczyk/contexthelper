@@ -26,6 +26,7 @@ lib/
   prompt.js            # Pure action-template rendering and page-context windowing
   page-probe.js        # probeSelection: the one self-contained function injected to read the selection
   webhook.js           # Webhook delivery, payload templates, per-origin permissions
+  shortcuts.js         # Shortcut slots: command-name pattern, live key combos
 ```
 
 Supported providers: Anthropic, OpenAI, Google Gemini, OpenRouter (includes open-source models), DeepL, and `custom` (any OpenAI-compatible endpoint: Ollama, LM Studio, vLLM). Each provider has its own `callXxx()` function in `api-client.js`; OpenAI, OpenRouter and custom share `callChatCompletions`. The model field is a free-text combobox (`<input>` + `<datalist>`) — any model ID can be typed directly (no "Other..." special case; see Model lists below).
@@ -54,7 +55,7 @@ Every AI run (actions, refine, Ask, retries) goes through `runChat(tab, settings
   - *Start* (`START_WATCHDOG_MS`, 20 s): armed by `requestRun`; cleared by any START, by dismissal (`cancelActiveRun`), by a newer `requestRun` and by the send-failure path. On expiry, while the id is still pending: error tooltip `'The request did not start — try again'`, and the id is marked dismissed, so a very late START only cancels the run.
   - *Liveness* (`LIVENESS_TIMEOUT_MS`, 60 s = three missed heartbeats): armed by every START, reset by every `AI_HEARTBEAT` and `AI_CHUNK` of the active run, cleared by its `AI_RESULT` / `AI_ERROR` / cancellation. There is no overall deadline — the API-side limits (90 s to headers, stream inactivity, 240 s total, at most one 400 retry per tuning field) end a run, and the page gives up only when the worker went silent (died). On expiry: `CANCEL_ACTION { requestId }` (`sendCancel`, so the background stops spending tokens), `activeRequestId = null` (late messages are dropped) and error tooltip `'No response — the request may have been interrupted'`.
 - **Cancellation UX** — the spinner and the streaming tooltip cancel only on Esc or ✕ (`cancelActiveRun` → `CANCEL_ACTION`); a click outside them does nothing, so clicking back into the page (e.g. the textarea an insert run will write to) never throws away a paid request. Finished result tooltips still close on an outside click. Insert safety does not depend on this: `replaceSelectedText` / `forceReplaceInDOM` write only while `snapshotStillSelected` (same element/offsets/substring, or the same DOM range and text) holds.
-- **API key check** — `missingApiKeyError(config)` in `lib/chat.js` is shared by actions, refine and Ask; `custom` configs may be keyless.
+- **API key check** — `runChat` checks `missingApiKeyError(config)` (`lib/chat.js`) once for every run kind, after `buildRequest()`; `custom` configs may be keyless.
 
 ### Message protocol (background ↔ content script)
 

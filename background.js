@@ -8,6 +8,7 @@ import {
   stripEchoedFence, resultConversation
 } from './lib/chat.js';
 import { buildActionPrompt, templateUsesPageVars, windowAround, sanitizePageVars, collapseWhitespace } from './lib/prompt.js';
+import { COMMAND_SLOT_RE, getShortcutsBySlot } from './lib/shortcuts.js';
 import { probeSelection, SELECTION_RULES } from './lib/page-probe.js';
 
 const MENU_PARENT_ID = 'contexthelper-parent';
@@ -111,7 +112,7 @@ async function rebuildContextMenuNow() {
   // getSettings may write during migration, which fires onSettingsChanged and
   // queues another rebuild — read before creating anything
   // The parent and the Ask item exist even with zero actions
-  const actions = (await getSettings()).actions || [];
+  const actions = (await getSettings()).actions;
 
   const shortcutBySlot = await getShortcutsBySlot();
 
@@ -123,10 +124,10 @@ async function rebuildContextMenuNow() {
     contexts: ['selection', 'page']
   });
 
-  for (const [index, action] of actions.entries()) {
+  for (const action of actions) {
     const combo = action.shortcutSlot && shortcutBySlot.get(action.shortcutSlot);
     await createMenuItem({
-      id: getMenuId(action, index),
+      id: getMenuId(action),
       parentId: MENU_PARENT_ID,
       title: combo ? `${action.name} (${combo})` : action.name,
       contexts: ['selection']
@@ -154,29 +155,8 @@ async function rebuildContextMenuNow() {
   });
 }
 
-const COMMAND_SLOT_RE = /^run-action-([1-4])$/;
-
-async function getShortcutsBySlot() {
-  const bySlot = new Map();
-  try {
-    for (const command of await chrome.commands.getAll()) {
-      const slot = COMMAND_SLOT_RE.exec(command.name)?.[1];
-      if (slot && command.shortcut) bySlot.set(slot, command.shortcut);
-    }
-  } catch {
-    // commands API unavailable — plain titles
-  }
-  return bySlot;
-}
-
-function getMenuId(action, index) {
-  return `action-${action.id || `legacy-action-${index}`}`;
-}
-
-function resolveActionByMenuId(actions, menuItemId) {
-  const match = String(menuItemId).match(/^action-(.+)$/);
-  if (!match) return null;
-  return actions.find((action, index) => (action.id || `legacy-action-${index}`) === match[1]) || null;
+function getMenuId(action) {
+  return `action-${action.id}`;
 }
 
 // Manual delivery triggered by the send button in the result tooltip.
@@ -215,7 +195,7 @@ async function handleMenuClick(info, tab) {
   }
 
   const settings = await getSettings();
-  const action = resolveActionByMenuId(settings.actions, info.menuItemId);
+  const action = settings.actions.find(a => getMenuId(a) === info.menuItemId);
   if (!action) return;
 
   if (!info.selectionText?.trim()) return;
@@ -297,7 +277,7 @@ async function handleRunAction({ actionId, selectionText, editable }, sender) {
   if (!tab?.id || !selectionText?.trim()) return;
 
   const settings = await getSettings();
-  const action = (settings.actions || []).find(a => a.id === actionId);
+  const action = settings.actions.find(a => a.id === actionId);
   if (!action) {
     await showTabNotice(tab.id, 'Floating button action no longer exists — pick a new one in the extension settings', settings);
     return;
@@ -368,7 +348,7 @@ async function handleRetryRun(retry, sender, clientId = null) {
         await showTabNotice(tab.id, 'Select some text first', settings, clientId);
         return;
       }
-      const action = (settings.actions || []).find(a => a.id === retry.actionId);
+      const action = settings.actions.find(a => a.id === retry.actionId);
       if (!action) {
         await showTabNotice(tab.id, 'Action no longer exists', settings, clientId);
         return;
@@ -417,7 +397,7 @@ async function handleRefine({ actionId, conversation, preset, instruction, sourc
     if (optionError) throw optionError;
     if (!cleanConversation) throw new Error('This result can no longer be refined');
     const isAsk = actionId === ASK_ACTION_ID;
-    const action = isAsk ? null : (settings.actions || []).find(a => a.id === actionId);
+    const action = isAsk ? null : settings.actions.find(a => a.id === actionId);
     if (!isAsk && !action) throw new Error('Action no longer exists');
     const config = isAsk
       ? pickLLMConfig(settings.modelConfigs)
@@ -427,8 +407,6 @@ async function handleRefine({ actionId, conversation, preset, instruction, sourc
       throw new Error(action.modelConfigId ? ACTION_MODEL_REMOVED_MESSAGE : NO_MODEL_MESSAGE);
     }
     if (config.provider === 'deepl') throw new Error('Refine is not available for DeepL');
-    const keyError = missingApiKeyError(config);
-    if (keyError) throw new Error(keyError);
 
     return {
       config,
@@ -558,10 +536,6 @@ async function handleRunAsk({ question, selectionText }, sender, clientId = null
     await showTabNotice(tab.id, 'Type a question first', settings, clientId);
     return;
   }
-  if (!pickLLMConfig(settings.modelConfigs)) {
-    await showTabNotice(tab.id, ASK_NEEDS_LLM_MESSAGE, settings, clientId);
-    return;
-  }
   await runAsk(question, selectionText, tab, settings, clientId);
 }
 
@@ -570,8 +544,6 @@ function runAsk(question, selectionText, tab, settings, clientId = null) {
   return runChat(tab, settings, async () => {
     const config = pickLLMConfig(settings.modelConfigs);
     if (!config) throw new Error(ASK_NEEDS_LLM_MESSAGE);
-    const keyError = missingApiKeyError(config);
-    if (keyError) throw new Error(keyError);
     const prompt = buildAskPrompt(question, selectionText);
     return {
       config,
@@ -596,9 +568,6 @@ function runAction(action, { selectionText, editable, pageVars = null }, tab, se
     if (!config) {
       throw new Error(action.modelConfigId ? ACTION_MODEL_REMOVED_MESSAGE : NO_MODEL_MESSAGE);
     }
-    // Custom endpoints (Ollama, LM Studio) may run without a key
-    const keyError = missingApiKeyError(config);
-    if (keyError) throw new Error(keyError);
 
     // DeepL takes the raw selection (no prompt template, no system prompt)
     const isDeepL = config.provider === 'deepl';
@@ -701,6 +670,8 @@ async function runChat(tab, settings, buildRequest, retrySpec = null, clientId =
     if (signal.aborted) return;
 
     const { config, messages, prompt, systemPrompt, targetLang, displayMode, editable, meta } = request;
+    const keyError = missingApiKeyError(config);
+    if (keyError) throw new Error(keyError); // before aiCallStarted: no Retry
     const isDeepL = config.provider === 'deepl';
     const streaming = shouldStream({ provider: config.provider, displayMode, editable });
     if (streaming) {
@@ -758,7 +729,7 @@ async function runChat(tab, settings, buildRequest, retrySpec = null, clientId =
       conversation: isDeepL ? null : resultConversation(messages, result),
       // Send-button data: names only for the menu, payload fields for SEND_WEBHOOK
       // (timestamp is stamped by the background at delivery time)
-      webhooks: (settings.webhooks || []).map(w => ({ id: w.id, name: w.name })),
+      webhooks: settings.webhooks.map(w => ({ id: w.id, name: w.name })),
       webhookData: {
         result,
         actionName: meta.actionName,

@@ -1,8 +1,10 @@
-import { getSettings, saveSettings, actionsSyncUsage, getDefaultActions, getDefaultTooltipSettings, getDefaultFloatingButtonSettings, getDefaultSystemPrompt, generateConfigId, generateWebhookId, generateActionId, getCachedModelList, setCachedModelList, customOrigins, exportSettings, parseSettingsExport, importSettings } from './lib/storage.js';
+import { getSettings, saveSettings, actionsSyncUsage, getDefaultActions, getDefaultSystemPrompt, generateConfigId, generateWebhookId, generateActionId, getCachedModelList, setCachedModelList, customOrigins, exportSettings, parseSettingsExport, importSettings, formatKB } from './lib/storage.js';
 import { getAvailableModels, getDefaultModel, callAI, fetchAvailableModels, getDeepLUsage, fetchDeepLTargetLanguages, normalizeBaseUrl, DEEPL_TARGET_LANGUAGES } from './lib/api-client.js';
 import { testWebhook, requestWebhookPermission, buildRestoreOrigins, floatingOriginsForHost, isHostStillNeeded, originPatternForUrl, DEFAULT_WEBHOOK_TEMPLATE } from './lib/webhook.js';
 import { resolveTheme, THEME_BOOT_KEY } from './lib/theme.js';
 import { shouldWarnUnknownModel, modelCacheKey, keyFingerprint, deeplLangsCacheKey, targetLangOptions } from './lib/model-list.js';
+import { resolveActionConfig } from './lib/chat.js';
+import { getShortcutsBySlot } from './lib/shortcuts.js';
 import { createDeepLLanguageLoader, newTargetLangState, syncTargetLangState, invalidateTargetLangState } from './lib/deepl-languages.js';
 
 // ── DOM refs ────────────────────────────────────────
@@ -55,8 +57,7 @@ let floatingBgValue = '#ffffff';
 const ALL_SITE_ORIGINS = ['http://*/*', 'https://*/*'];
 
 const SHORTCUT_SLOTS = ['1', '2', '3', '4'];
-const COMMAND_SLOT_RE = /^run-action-([1-4])$/;
-const commandShortcuts = new Map(); // slot -> current key combo ('' when unbound)
+let commandShortcuts = new Map(); // slot -> current key combo (bound slots only)
 
 // ── Init ────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', init);
@@ -68,14 +69,7 @@ async function init() {
   const settings = await getSettings();
 
   // Load current key combos before rendering action cards (labels depend on them)
-  try {
-    for (const command of await chrome.commands.getAll()) {
-      const slot = COMMAND_SLOT_RE.exec(command.name)?.[1];
-      if (slot) commandShortcuts.set(slot, command.shortcut || '');
-    }
-  } catch {
-    // commands API unavailable — selects fall back to "(not set)" labels
-  }
+  commandShortcuts = await getShortcutsBySlot();
 
   // Tabs
   initTabs();
@@ -84,7 +78,7 @@ async function init() {
   initActionsUsage();
 
   // Dark mode (tri-state: 'auto' | 'light' | 'dark')
-  darkModeState = settings.darkMode || 'auto';
+  darkModeState = settings.darkMode;
   persistThemeBootValue(darkModeState);
   applyDarkMode();
   systemDarkMedia.addEventListener('change', () => {
@@ -93,7 +87,7 @@ async function init() {
   darkModeToggle.addEventListener('click', cycleDarkMode);
 
   // Tooltip settings
-  const ts = settings.tooltipSettings || getDefaultTooltipSettings();
+  const ts = settings.tooltipSettings;
   tooltipFontSize.value = ts.fontSize;
   tooltipFontSizeValue.textContent = `${ts.fontSize}px`;
   tooltipPosition.value = ts.position;
@@ -114,7 +108,7 @@ async function init() {
   });
 
   // System prompt
-  systemPromptInput.value = settings.systemPrompt ?? getDefaultSystemPrompt();
+  systemPromptInput.value = settings.systemPrompt;
 
   // Model configurations
   for (const config of settings.modelConfigs) {
@@ -131,7 +125,7 @@ async function init() {
   });
 
   // Webhooks
-  for (const webhook of settings.webhooks || []) {
+  for (const webhook of settings.webhooks) {
     addWebhookCard(webhook);
   }
   addWebhookBtn.addEventListener('click', () => {
@@ -146,14 +140,14 @@ async function init() {
   });
 
   // Actions
-  renderActions(settings.actions || getDefaultActions());
+  renderActions(settings.actions);
 
   addActionBtn.addEventListener('click', () => {
     addActionCard({ name: '', template: '{{text}}', displayMode: 'auto', modelConfigId: '', targetLang: '', shortcutSlot: '' });
   });
 
   // Floating button (domains are owned by the page context-menu toggle)
-  const fb = settings.floatingButtonSettings || getDefaultFloatingButtonSettings();
+  const fb = settings.floatingButtonSettings;
   floatingAllSitesStored = fb.allSites;
   floatingDelay.value = fb.delayMs;
   floatingDelayValue.textContent = `${fb.delayMs} ms`;
@@ -911,8 +905,7 @@ function syncActionCardMode(card, configs, { forceKey } = {}) {
 
 // The config an action card runs on (the first one when none is picked)
 function actionCardConfig(card, configs) {
-  const select = card.querySelector('.action-model-config');
-  return configs.find(c => c.id === select.value) || configs[0];
+  return resolveActionConfig(configs, { modelConfigId: card.querySelector('.action-model-config').value });
 }
 
 // Re-run syncActionCardMode on every action card — after a DeepL key edit
@@ -1096,14 +1089,13 @@ let actionsUsageTimer = null;
 
 function updateActionsUsage() {
   const usage = actionsSyncUsage(collectActions());
-  const kb = (bytes) => (bytes / 1024).toFixed(1);
   const ratio = usage.bytes / usage.limit;
   actionsUsageEl.classList.toggle('over', ratio > 1);
   actionsUsageEl.classList.toggle('near', ratio > 0.85 && ratio <= 1);
-  let text = `Actions use ${kb(usage.bytes)} KB of the 8 KB synced storage.`;
+  let text = `Actions use ${formatKB(usage.bytes)} KB of the 8 KB synced storage.`;
   if (ratio > 1) {
     const longest = [...usage.actions].sort((a, b) => b.bytes - a.bytes)[0];
-    text += ` Over the limit — Save will fail. Shorten the longest prompts${longest ? ` (e.g. "${longest.name}", ${kb(longest.bytes)} KB)` : ''}.`;
+    text += ` Over the limit — Save will fail. Shorten the longest prompts${longest ? ` (e.g. "${longest.name}", ${formatKB(longest.bytes)} KB)` : ''}.`;
   } else if (ratio > 0.85) {
     text += ' Close to the limit — keep new prompts short.';
   }
@@ -1324,7 +1316,7 @@ function renderFloatingDomains(domains) {
 // which also writes straight to storage.
 async function removeFloatingDomain(host) {
   const { floatingButtonSettings: fb, webhooks, modelConfigs } = await getSettings();
-  const domains = (fb.domains || []).filter(d => d !== host);
+  const domains = fb.domains.filter(d => d !== host);
   await saveSettings({ floatingButtonSettings: { ...fb, domains } });
   const needed = isHostStillNeeded(host, {
     manifestHosts: chrome.runtime.getManifest().host_permissions,

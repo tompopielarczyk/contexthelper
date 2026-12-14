@@ -7,6 +7,7 @@ import {
   normalizeBaseUrl, isPrivateHost, getAvailableModels, fetchAvailableModels
 } from '../lib/api-client.js';
 import { isRetryableError } from '../lib/chat.js';
+import { stubFetch, sse, streamResponse } from './helpers.js';
 
 test('extracts provider text when present', () => {
   assert.equal(extractAnthropicText({ content: [{ text: ' hello\n' }] }), ' hello\n');
@@ -72,30 +73,6 @@ test('getDefaultModel keeps empty defaults', () => {
 
 const encoder = new TextEncoder();
 
-function streamResponse(chunks, { hang = false } = {}) {
-  const body = new ReadableStream({
-    start(controller) {
-      for (const c of chunks) controller.enqueue(typeof c === 'string' ? encoder.encode(c) : c);
-      if (!hang) controller.close();
-    }
-  });
-  return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
-}
-
-// Restore to the real fetch, not the previous stub: a test may stub twice
-const REAL_FETCH = globalThis.fetch;
-
-function stubFetch(t, makeResponse) {
-  const calls = [];
-  globalThis.fetch = async (url, options) => {
-    calls.push({ url, options, body: options?.body ? JSON.parse(options.body) : null });
-    return makeResponse(url, options);
-  };
-  t.after(() => { globalThis.fetch = REAL_FETCH; });
-  return calls;
-}
-
-const sse = (obj, event) => `${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(obj)}\n\n`;
 const anthropicDelta = (text) => sse({ type: 'content_block_delta', delta: { type: 'text_delta', text } }, 'content_block_delta');
 const chatDelta = (content) => sse({ choices: [{ delta: { content }, finish_reason: null }] });
 

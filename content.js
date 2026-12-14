@@ -1270,6 +1270,8 @@
 
   const INLINE_TOKEN_RE = /(`[^`]+`|\*\*[^*]+\*\*|\*[^\s*][^*]*\*)/;
 
+  const LIST_ITEM_RE = { ul: /^[-*]\s+/, ol: /^\d+\.\s+/ };
+
   function parseInline(text) {
     const frag = document.createDocumentFragment();
     const parts = text.split(INLINE_TOKEN_RE);
@@ -1302,22 +1304,22 @@
     const lines = text.split('\n');
     let i = 0;
 
-    function flushParagraph(buf) {
-      if (!buf.length) return;
-      const p = document.createElement('p');
-      p.appendChild(parseInline(buf.join('\n')));
-      frag.appendChild(p);
-    }
-
     let paragraphBuf = [];
+
+    function flushParagraph() {
+      if (!paragraphBuf.length) return;
+      const p = document.createElement('p');
+      p.appendChild(parseInline(paragraphBuf.join('\n')));
+      frag.appendChild(p);
+      paragraphBuf = [];
+    }
 
     while (i < lines.length) {
       const line = lines[i];
 
       // Fenced code block
       if (line.startsWith('```')) {
-        flushParagraph(paragraphBuf);
-        paragraphBuf = [];
+        flushParagraph();
         const codeBuf = [];
         i++;
         while (i < lines.length && !lines[i].startsWith('```')) {
@@ -1336,8 +1338,7 @@
       // Heading
       const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
       if (headingMatch) {
-        flushParagraph(paragraphBuf);
-        paragraphBuf = [];
+        flushParagraph();
         const level = headingMatch[1].length;
         const heading = document.createElement(`h${level}`);
         heading.appendChild(parseInline(headingMatch[2]));
@@ -1346,40 +1347,23 @@
         continue;
       }
 
-      // Unordered list
-      if (/^[-*]\s+/.test(line)) {
-        flushParagraph(paragraphBuf);
-        paragraphBuf = [];
-        const ul = document.createElement('ul');
-        while (i < lines.length && /^[-*]\s+/.test(lines[i])) {
+      // List: consecutive items of one kind
+      const listTag = Object.keys(LIST_ITEM_RE).find(tag => LIST_ITEM_RE[tag].test(line));
+      if (listTag) {
+        flushParagraph();
+        const list = document.createElement(listTag);
+        for (; i < lines.length && LIST_ITEM_RE[listTag].test(lines[i]); i++) {
           const li = document.createElement('li');
-          li.appendChild(parseInline(lines[i].replace(/^[-*]\s+/, '')));
-          ul.appendChild(li);
-          i++;
+          li.appendChild(parseInline(lines[i].replace(LIST_ITEM_RE[listTag], '')));
+          list.appendChild(li);
         }
-        frag.appendChild(ul);
-        continue;
-      }
-
-      // Ordered list
-      if (/^\d+\.\s+/.test(line)) {
-        flushParagraph(paragraphBuf);
-        paragraphBuf = [];
-        const ol = document.createElement('ol');
-        while (i < lines.length && /^\d+\.\s+/.test(lines[i])) {
-          const li = document.createElement('li');
-          li.appendChild(parseInline(lines[i].replace(/^\d+\.\s+/, '')));
-          ol.appendChild(li);
-          i++;
-        }
-        frag.appendChild(ol);
+        frag.appendChild(list);
         continue;
       }
 
       // Empty line — paragraph break
       if (line.trim() === '') {
-        flushParagraph(paragraphBuf);
-        paragraphBuf = [];
+        flushParagraph();
         i++;
         continue;
       }
@@ -1389,7 +1373,7 @@
       i++;
     }
 
-    flushParagraph(paragraphBuf);
+    flushParagraph();
     return frag;
   }
 

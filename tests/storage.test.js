@@ -46,6 +46,16 @@ function installChromeStorageMock() {
   return calls;
 }
 
+// In-memory chrome.storage over `stored`, which the code under test mutates
+function installStored(stored) {
+  const area = (name) => ({
+    get: async (defaults) => ({ ...defaults, ...stored[name] }),
+    set: async (payload) => Object.assign(stored[name], payload),
+    remove: async (keys) => { for (const k of keys) delete stored[name][k]; }
+  });
+  globalThis.chrome = { storage: { sync: area('sync'), local: area('local') } };
+}
+
 test('rejects non-local HTTP webhook URLs', async () => {
   installChromeStorageMock();
   const settings = validSettings({
@@ -88,6 +98,14 @@ test('allows default actions without model config during initial setup', async (
 test('rejects action references to missing model configs', async () => {
   installChromeStorageMock();
   await assert.rejects(() => saveSettings(validSettings({
+    actions: [{ name: 'Fix', template: '{{text}}', displayMode: 'auto', modelConfigId: 'missing' }]
+  })), /unknown model/i);
+});
+
+test('a removed model is reported as such, not as a problem of the first model', async () => {
+  installChromeStorageMock();
+  await assert.rejects(() => saveSettings(validSettings({
+    modelConfigs: [{ id: 'mc_d', name: 'D', provider: 'deepl', model: '', apiKey: 'k' }],
     actions: [{ name: 'Fix', template: '{{text}}', displayMode: 'auto', modelConfigId: 'missing' }]
   })), /unknown model/i);
 });
@@ -244,12 +262,7 @@ for (const [provider, model] of [
 ]) {
   test(`legacy ${provider} migration uses the current default model`, async () => {
     const stored = { sync: { provider }, local: { apiKey: 'k' } };
-    const area = (name) => ({
-      get: async (defaults) => ({ ...defaults, ...stored[name] }),
-      set: async (payload) => Object.assign(stored[name], payload),
-      remove: async (keys) => { for (const k of keys) delete stored[name][k]; }
-    });
-    globalThis.chrome = { storage: { sync: area('sync'), local: area('local') } };
+    installStored(stored);
     const settings = await getSettings();
     assert.equal(settings.modelConfigs.length, 1);
     assert.equal(settings.modelConfigs[0].provider, provider);
@@ -283,12 +296,7 @@ test('getSettings backfills effort on configs saved before it existed', async ()
       { id: 'c', name: 'C', provider: 'openai', model: 'o', apiKey: 'k', effort: 'bogus' }
     ] }
   };
-  const area = (name) => ({
-    get: async (defaults) => ({ ...defaults, ...stored[name] }),
-    set: async (payload) => Object.assign(stored[name], payload),
-    remove: async () => {}
-  });
-  globalThis.chrome = { storage: { sync: area('sync'), local: area('local') } };
+  installStored(stored);
   const settings = await getSettings();
   assert.deepEqual(settings.modelConfigs.map(c => c.effort), ['', 'medium', '']);
 });
@@ -314,12 +322,7 @@ test('getSettings backfills includePageContext on older actions', async () => {
     ] },
     local: { modelConfigs: [] }
   };
-  const area = (name) => ({
-    get: async (defaults) => ({ ...defaults, ...stored[name] }),
-    set: async (payload) => Object.assign(stored[name], payload),
-    remove: async () => {}
-  });
-  globalThis.chrome = { storage: { sync: area('sync'), local: area('local') } };
+  installStored(stored);
   const settings = await getSettings();
   assert.deepEqual(settings.actions.map(x => x.includePageContext), [false, true]);
 });
@@ -333,12 +336,7 @@ test('a template with {{context}} is migrated on read and on save', async () => 
   assert.equal(calls.sync[0].actions[0].includePageContext, true);
 
   const stored = { sync: { actions: [{ id: 'a1', name: 'Old', template: '{{context}} {{text}}' }] }, local: { modelConfigs: [] } };
-  const area = (name) => ({
-    get: async (defaults) => ({ ...defaults, ...stored[name] }),
-    set: async (payload) => Object.assign(stored[name], payload),
-    remove: async () => {}
-  });
-  globalThis.chrome = { storage: { sync: area('sync'), local: area('local') } };
+  installStored(stored);
   const settings = await getSettings();
   assert.equal(settings.actions[0].template, '{{text}}');
   assert.equal(settings.actions[0].includePageContext, true);
@@ -384,12 +382,7 @@ test('a hand-written <text> fence around {{text}} is removed on read and on save
 
 test('the 1.0.x default system prompt, saved by every old Save, is replaced by the current default', async () => {
   const stored = { sync: { systemPrompt: 'Respond in plain text without markdown formatting. Be concise and helpful.' }, local: { modelConfigs: [] } };
-  const area = (name) => ({
-    get: async (defaults) => ({ ...defaults, ...stored[name] }),
-    set: async (payload) => Object.assign(stored[name], payload),
-    remove: async () => {}
-  });
-  globalThis.chrome = { storage: { sync: area('sync'), local: area('local') } };
+  installStored(stored);
   assert.equal((await getSettings()).systemPrompt, getDefaultSystemPrompt());
   stored.sync.systemPrompt = 'My own prompt';
   assert.equal((await getSettings()).systemPrompt, 'My own prompt');

@@ -6,32 +6,12 @@ import assert from 'node:assert/strict';
 import { callAI, normalizeStopReason } from '../lib/api-client.js';
 import { isRetryableError } from '../lib/chat.js';
 import { saveSettings } from '../lib/storage.js';
+import { stubFetch, sse, streamResponse, json } from './helpers.js';
 
 const encoder = new TextEncoder();
 const REAL_FETCH = globalThis.fetch;
 
-function stubFetch(t, makeResponse) {
-  const calls = [];
-  globalThis.fetch = async (url, options) => {
-    calls.push({ url, options, body: options?.body ? JSON.parse(options.body) : null });
-    return makeResponse(url, options, calls.length);
-  };
-  t.after(() => { globalThis.fetch = REAL_FETCH; });
-  return calls;
-}
-
-function streamResponse(chunks) {
-  const body = new ReadableStream({
-    start(controller) {
-      for (const c of chunks) controller.enqueue(encoder.encode(c));
-      controller.close();
-    }
-  });
-  return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
-}
-
-const sse = (obj, event) => `${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(obj)}\n\n`;
-const jsonResponse = (status, obj) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
+const jsonResponse = (status, obj) => json(obj, status);
 const okChat = (content = 'ok', finish_reason = 'stop') => jsonResponse(200, { choices: [{ message: { content }, finish_reason }] });
 const okAnthropic = (text = 'ok', stop_reason = 'end_turn') => jsonResponse(200, { content: [{ type: 'text', text }], stop_reason });
 const okGemini = (text = 'ok', finishReason = 'STOP') => jsonResponse(200, { candidates: [{ content: { parts: [{ text }] }, finishReason }] });

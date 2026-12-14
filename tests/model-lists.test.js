@@ -2,23 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { fetchAvailableModels } from '../lib/api-client.js';
-
-const REAL_FETCH = globalThis.fetch;
-
-function stubFetch(t, makeResponse) {
-  const calls = [];
-  globalThis.fetch = async (url, options) => {
-    calls.push({ url: String(url), options });
-    return makeResponse(String(url), options, calls.length);
-  };
-  t.after(() => { globalThis.fetch = REAL_FETCH; });
-  return calls;
-}
-
-const json = (obj, status = 200) => new Response(JSON.stringify(obj), {
-  status,
-  headers: { 'Content-Type': 'application/json' }
-});
+import { stubFetch, json } from './helpers.js';
 
 const ids = (models) => models.map(m => m.id);
 
