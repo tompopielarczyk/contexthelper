@@ -1552,7 +1552,8 @@ async function onImport() {
     const imported = parseSettingsExport(await file.text());
     // A file from someone else could point a model or webhook at their server
     const servers = buildRestoreOrigins({
-      webhookUrls: imported.webhooks.map(w => w.url),
+      // Parsed here: buildRestoreOrigins passes pattern-like strings through raw
+      webhookUrls: imported.webhooks.map(w => originPatternForUrl(w.url)),
       customOrigins: customOrigins(imported.modelConfigs)
     }).map(origin => origin.replace('/*', ''));
     if (!confirm('Replace ALL current settings, including models and API keys, with the ones from this file? Import only files you trust.'
