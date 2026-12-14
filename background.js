@@ -7,7 +7,7 @@ import {
   resolveRefineInstruction, sanitizeClientId, buildAskPrompt, missingApiKeyError, nextChunk,
   stripEchoedFence, resultConversation
 } from './lib/chat.js';
-import { buildActionPrompt, templateUsesPageVars, windowAround, sanitizePageVars, collapseWhitespace } from './lib/prompt.js';
+import { buildActionPrompt, templateUsesPageVars, surroundingText, sanitizePageVars } from './lib/prompt.js';
 import { COMMAND_SLOT_RE, getShortcutsBySlot } from './lib/shortcuts.js';
 import { probeSelection, SELECTION_RULES } from './lib/page-probe.js';
 
@@ -791,11 +791,6 @@ async function getSelectionFromTab(tabId) {
   return { text: probe.text || '', editable: !!probe.editable, sensitive: !!probe.sensitive };
 }
 
-function windowAroundCollapsed(text, start, end) {
-  const c = collapseWhitespace(text, start, end);
-  return windowAround(c.text, c.start, c.end);
-}
-
 /**
  * Page data for the Page context block and {{pageTitle}} / {{pageUrl}}: the selection's
  * surrounding block (windowed around the selection), plus title and URL.
@@ -807,7 +802,7 @@ async function getPageContext(tab) {
   const r = await runSelectionProbe(tab.id, { withContext: true });
   if (!r) return fallback;
   return {
-    context: r.blockText ? windowAroundCollapsed(r.blockText, r.start, r.end) : '',
+    context: r.blockText ? surroundingText(r.blockText, r.start, r.end) : '',
     pageTitle: r.title || fallback.pageTitle,
     pageUrl: r.url || fallback.pageUrl
   };

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ACTION_PLACEHOLDERS, renderActionPrompt, templateUsesPageVars, windowAround, sanitizePageVars, collapseWhitespace, buildActionPrompt, migrateContextPlaceholder, defuseFenceTags, unwrapTextFence } from '../lib/prompt.js';
+import { surroundingText, ACTION_PLACEHOLDERS, renderActionPrompt, templateUsesPageVars, windowAround, sanitizePageVars, collapseWhitespace, buildActionPrompt, migrateContextPlaceholder, defuseFenceTags, unwrapTextFence } from '../lib/prompt.js';
 
 test('ACTION_PLACEHOLDERS lists the action placeholders', () => {
   assert.deepEqual(ACTION_PLACEHOLDERS, ['text', 'pageTitle', 'pageUrl']);
@@ -147,4 +147,19 @@ test('unwrapTextFence drops a hand-written <text> fence around {{text}} (the pla
   assert.equal(unwrapTextFence('A <TEXT> {{text}} </Text> B'), 'A {{text}} B');
   assert.equal(unwrapTextFence('Plain {{text}} and <text>other</text>'), 'Plain {{text}} and <text>other</text>');
   assert.equal(unwrapTextFence(unwrapTextFence('<text>{{text}}</text>')), '{{text}}');
+});
+
+test('surroundingText is empty when it would only repeat the selection', () => {
+  for (const n of [1500, 2000, 2500]) {
+    const text = 'a'.repeat(3000) + 'x'.repeat(n) + 'b'.repeat(3000);
+    assert.equal(surroundingText(text, 3000, 3000 + n), '', `${n} selected chars leave little room for context`);
+  }
+  assert.equal(surroundingText('  The whole\n paragraph ', 2, 23), '', 'selection covers the whole block');
+  assert.equal(surroundingText('', 0, 0), '');
+});
+
+test('surroundingText keeps the text around a shorter selection', () => {
+  assert.equal(surroundingText('One  two three', 5, 8), 'One two three');
+  const out = surroundingText('a'.repeat(5000) + ' SEL ' + 'b'.repeat(5000), 5001, 5004);
+  assert.ok(out.includes('a SEL b') && out.length <= 2002);
 });
