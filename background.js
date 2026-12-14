@@ -639,7 +639,14 @@ async function runChat(tab, settings, buildRequest, retrySpec = null, clientId =
   // Every message of this run goes through one promise chain, so the tab
   // receives them in issue order: no chunk can overtake AI_RESULT/AI_ERROR
   let sendChain = Promise.resolve();
-  const send = (message) => (sendChain = sendChain.then(() => sendToTab(tab.id, message)));
+  const deliver = async (message) => {
+    const delivered = await sendToTab(tab.id, message);
+    // Tab closed, reloaded or navigated away: nobody will see the answer, so
+    // stop paying for it (noticed at the next chunk or heartbeat)
+    if (!delivered) controller.abort();
+    return delivered;
+  };
+  const send = (message) => (sendChain = sendChain.then(() => deliver(message)));
 
   // Heartbeats stop before the terminal message is enqueued, and one that
   // was already queued becomes a no-op once the run ended (or was aborted),
@@ -650,7 +657,7 @@ async function runChat(tab, settings, buildRequest, retrySpec = null, clientId =
     clearInterval(keepalive);
   };
   const sendHeartbeat = () => (sendChain = sendChain.then(() =>
-    ended || signal.aborted ? false : sendToTab(tab.id, { type: 'AI_HEARTBEAT', requestId })));
+    ended || signal.aborted ? false : deliver({ type: 'AI_HEARTBEAT', requestId })));
 
   try {
     const contentReady = await ensureContentScript(tab.id);
