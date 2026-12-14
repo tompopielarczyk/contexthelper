@@ -170,6 +170,10 @@ A third trigger path besides the context menu and keyboard shortcuts: select tex
 
 **`[hidden]` pitfall** — any element whose class sets `display:` (e.g. `.field-hint`, `.emoji-picker`) silently defeats the UA's `[hidden] { display: none }` rule, so `el.hidden = true` does nothing. Every such class needs an explicit `.the-class[hidden] { display: none }` override in `options.css` (bitten twice: emoji picker, model warning hint). The same pitfall applies to the shadow styles in `content.js` (`getShadowStyles()`) — bitten there too: the webhook send menu (`.cmn-send-menu`).
 
+### Settings export / import
+
+The options footer has `Export` / `Import` (moving settings to another browser). `exportSettings()` in `lib/storage.js` writes the **stored** settings (not unsaved form edits) as `{ format, version, settings }`, where `settings` is the `getSettings()` result: API keys and webhook headers in plain text (the page confirms first), no `modelListCache`. Import replaces everything, never merges: `parseSettingsExport(text)` checks the shape (all seven parts required, because `saveSettings` silently skips missing ones), then `importSettings` goes through `saveSettings`, so an invalid file writes nothing, and the page reloads. A new settings part must be added to the shape check; a new non-string/boolean field on a config, webhook or action must be allowed in `isItemList`. `allSites` keeps the importing browser's value (it mirrors a permission grant), and an action whose model config is not in the file gets `modelConfigId: ''`. Permissions are not requested on import (no click gesture after the file read); if any are missing, the page asks the user to click Save, which requests them all.
+
 ### Adding a new AI provider
 
 1. Add provider ID to `VALID_PROVIDERS` in `lib/storage.js`

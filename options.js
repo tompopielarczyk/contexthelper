@@ -1,4 +1,4 @@
-import { getSettings, saveSettings, actionsSyncUsage, getDefaultActions, getDefaultTooltipSettings, getDefaultFloatingButtonSettings, getDefaultSystemPrompt, generateConfigId, generateWebhookId, generateActionId, getCachedModelList, setCachedModelList, customOrigins } from './lib/storage.js';
+import { getSettings, saveSettings, actionsSyncUsage, getDefaultActions, getDefaultTooltipSettings, getDefaultFloatingButtonSettings, getDefaultSystemPrompt, generateConfigId, generateWebhookId, generateActionId, getCachedModelList, setCachedModelList, customOrigins, exportSettings, parseSettingsExport, importSettings } from './lib/storage.js';
 import { getAvailableModels, getDefaultModel, callAI, fetchAvailableModels, getDeepLUsage, fetchDeepLTargetLanguages, normalizeBaseUrl, DEEPL_TARGET_LANGUAGES } from './lib/api-client.js';
 import { testWebhook, requestWebhookPermission, buildRestoreOrigins, originPatternForUrl, DEFAULT_WEBHOOK_TEMPLATE } from './lib/webhook.js';
 import { resolveTheme, THEME_BOOT_KEY } from './lib/theme.js';
@@ -14,6 +14,7 @@ const actionsList = document.getElementById('actionsList');
 const addActionBtn = document.getElementById('addAction');
 const restoreDefaultsBtn = document.getElementById('restoreDefaults');
 const saveBtn = document.getElementById('saveBtn');
+const importFile = document.getElementById('importFile');
 const saveStatus = document.getElementById('saveStatus');
 const actionTemplate = document.getElementById('actionTemplate');
 const modelConfigTemplate = document.getElementById('modelConfigTemplate');
@@ -189,6 +190,11 @@ async function init() {
 
   // Save
   saveBtn.addEventListener('click', onSave);
+
+  // Export / import
+  document.getElementById('exportBtn').addEventListener('click', onExport);
+  document.getElementById('importBtn').addEventListener('click', () => importFile.click());
+  importFile.addEventListener('change', onImport);
 }
 
 // ── Tabs ───────────────────────────────────────────
@@ -1521,6 +1527,49 @@ async function onSave() {
     showSaveStatus(warnings.length ? `Saved — ${warnings.join('; ')}` : 'Saved', warnings.length === 0);
   } catch (err) {
     showSaveStatus(err.message, false);
+  }
+}
+
+// ── Export / Import ─────────────────────────────────
+async function onExport() {
+  if (!confirm('The file will contain your API keys and webhook tokens in plain text. Keep it private and delete it after importing.\n\nOnly saved settings are exported. Continue?')) return;
+  try {
+    const url = URL.createObjectURL(new Blob([await exportSettings()], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `contexthelper-settings-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  } catch (err) {
+    showSaveStatus(err.message, false);
+  }
+}
+
+async function onImport() {
+  const [file] = importFile.files;
+  if (!file) return;
+  try {
+    const imported = parseSettingsExport(await file.text());
+    if (!confirm('Replace ALL current settings, including models and API keys, with the ones from this file?')) return;
+    await importSettings(imported);
+
+    // Site permissions cannot be requested here (the click gesture is gone
+    // after reading the file) — the Save button requests all of them
+    const saved = await getSettings();
+    const origins = buildRestoreOrigins({
+      manifestHosts: chrome.runtime.getManifest().host_permissions,
+      domains: saved.floatingButtonSettings.domains.flatMap(d => [`https://${d}/*`, `http://${d}/*`]),
+      webhookUrls: saved.webhooks.map(w => w.url),
+      customOrigins: customOrigins(saved.modelConfigs)
+    });
+    if (!await chrome.permissions.contains({ origins }).catch(() => false)) {
+      alert('Settings imported. Click "Save settings" once to grant this browser access to your webhook, custom model and floating button sites.');
+    }
+    location.reload();
+  } catch (err) {
+    alert(`Import failed.\n\n${err.message}`);
+  } finally {
+    importFile.value = ''; // the same file can be picked again
   }
 }
 
