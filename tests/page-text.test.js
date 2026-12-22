@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { probePageText } from '../lib/page-probe.js';
+import { asInjected } from './helpers.js';
 import { buildPageText, MAX_PAGE_CHARS } from '../lib/prompt.js';
 
-// Rebuilt from its source, as chrome.scripting.executeScript does
-const injected = new Function(`return (${probePageText.toString()})`)();
+const injected = asInjected(probePageText);
 const LONG = 'Article body. '.repeat(30);
 
 function readPage(t, { articles = [], main = null, body = 'Menu ' + LONG }) {

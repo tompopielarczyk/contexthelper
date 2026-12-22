@@ -31,3 +31,9 @@ export function streamResponse(chunks, { hang = false } = {}) {
   });
   return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
 }
+
+/**
+ * chrome.scripting.executeScript serializes the function source: a copy
+ * rebuilt from it throws on a module reference exactly as it would in the page.
+ */
+export const asInjected = (fn) => new Function(`return (${fn.toString()})`)();

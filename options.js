@@ -1,7 +1,7 @@
 import { getSettings, saveSettings, actionsSyncUsage, getDefaultActions, getDefaultSystemPrompt, generateConfigId, generateWebhookId, generateActionId, getCachedModelList, setCachedModelList, customOrigins, exportSettings, parseSettingsExport, importSettings, formatKB } from './lib/storage.js';
 import { getAvailableModels, getDefaultModel, callAI, fetchAvailableModels, getDeepLUsage, fetchDeepLTargetLanguages, normalizeBaseUrl, DEEPL_TARGET_LANGUAGES } from './lib/api-client.js';
 import { testWebhook, requestWebhookPermission, buildRestoreOrigins, floatingOriginsForHost, isHostStillNeeded, originPatternForUrl, DEFAULT_WEBHOOK_TEMPLATE } from './lib/webhook.js';
-import { resolveTheme, THEME_BOOT_KEY } from './lib/theme.js';
+import { resolveTheme, persistThemeBootValue } from './lib/theme.js';
 import { shouldWarnUnknownModel, modelCacheKey, keyFingerprint, deeplLangsCacheKey, targetLangOptions, shareInFlight } from './lib/model-list.js';
 import { resolveActionConfig } from './lib/chat.js';
 import { getShortcutsBySlot } from './lib/shortcuts.js';
@@ -231,17 +231,6 @@ function activateTab(tabId) {
 // ── Dark Mode ──────────────────────────────────────
 function resolvedDarkMode() {
   return resolveTheme(darkModeState, systemDarkMedia.matches) === 'dark';
-}
-
-// Mirror the saved preference into localStorage so theme-boot.js can apply it
-// synchronously on the next open. Only ever called with a persisted value —
-// mirroring an unsaved toggle would make the next open flash the wrong theme.
-function persistThemeBootValue(preference) {
-  try {
-    localStorage.setItem(THEME_BOOT_KEY, preference);
-  } catch {
-    // storage unavailable (e.g. blocked) — boot falls back to the media query
-  }
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';

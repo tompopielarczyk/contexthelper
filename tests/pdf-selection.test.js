@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { probePdfSelection } from '../lib/page-probe.js';
+import { asInjected } from './helpers.js';
 
-// Rebuilt from its source, as chrome.scripting.executeScript does
-const injected = new Function(`return (${probePdfSelection.toString()})`)();
+const injected = asInjected(probePdfSelection);
 const VIEWER = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai';
 
 /** `replies`: message events the viewer sends back; null = a page without a viewer iframe. */

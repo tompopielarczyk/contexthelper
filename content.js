@@ -9,7 +9,6 @@
   let activeCleanups = [];
   let activeRequestId = null; // id of the run whose UI is showing; null = none
   let activeSelectionSnapshot = null;
-  let pendingSnapshot = null; // the original selection a page-requested run keeps for Replace
   // Last result tooltip, for "Reopen last result": this page's memory only
   let lastResult = null;
   // Runs the page requested itself (refine, retry) show the spinner before
@@ -83,12 +82,11 @@
         if (pendingClientId !== null && message.clientId !== pendingClientId) {
           markClientIdDismissed(pendingClientId);
         }
-        // A refine or retry works on the original selection: by now the focus
-        // may be in the tooltip's own input
-        activeSelectionSnapshot = pendingClientId !== null && message.clientId === pendingClientId
-          ? pendingSnapshot
-          : captureInsertionSnapshot();
-        pendingSnapshot = null;
+        // A run the page requested keeps the original selection (requestRun):
+        // by now the focus may be in the tooltip's own input
+        if (pendingClientId === null || message.clientId !== pendingClientId) {
+          activeSelectionSnapshot = captureInsertionSnapshot();
+        }
         pendingClientId = null;
         clearStartWatchdog();
         if (message.requestId !== undefined) {
@@ -131,7 +129,7 @@
             ? { webhooks: message.webhooks, webhookData: message.webhookData }
             : null,
           position,
-          note: message.note || '',
+          note: message.note,
           snapshot: replaceableSnapshot(message.sourceText),
           // Not for an insert-mode fallback: refining there is not offered
           refine: message.conversation && mode !== 'insert'
@@ -555,7 +553,7 @@
    *   renders the refine bar (absent for DeepL and insert results).
    */
   function showResultTooltip(text, ts, opts = {}) {
-    const { sendContext = null, position = null, refine = null, note = '', snapshot = null } = opts;
+    const { sendContext = null, position = null, refine = null, note, snapshot = null } = opts;
     lastResult = { text, opts };
     ensureShadowHost();
     hideOverlay();
@@ -640,7 +638,7 @@
     const clientId = newClientId();
     showLoading(ts);
     pendingClientId = clientId;
-    pendingSnapshot = snapshot;
+    activeSelectionSnapshot = snapshot;
     // Every background path must answer with START; if none comes, the
     // request was lost — show an error instead of spinning forever, and
     // mark the id dismissed so a very late START only cancels the run
@@ -1210,7 +1208,7 @@
     return {
       kind: editableRoot ? 'contenteditable' : 'dom',
       range,
-      rangeText: range.toString(), // sel.toString() adds line breaks between blocks
+      rangeText: editableRoot && range.toString(), // sel.toString() adds line breaks between blocks
       editableRoot,
       text
     };
@@ -1258,18 +1256,18 @@
   }
 
   // Select the snapshot's text again (the focus may have moved to the tooltip
-  // or elsewhere on the page). False when that text has changed or is gone.
+  // or elsewhere on the page). Does nothing when that text has changed or is
+  // gone; replaceSelectedText then refuses to write.
   function restoreSelection(snapshot) {
-    if (snapshotStillSelected(snapshot)) return true;
     if (snapshot.kind === 'text-control') {
       const { element, start, end, text } = snapshot;
-      if (!element.isConnected || element.value.substring(start, end) !== text) return false;
+      if (!element.isConnected || element.value.substring(start, end) !== text) return;
       element.focus({ preventScroll: true });
       element.setSelectionRange(start, end);
     } else {
       // The range is live: it follows edits around the text and collapses
       // when the editor re-renders it
-      if (!snapshot.editableRoot.isConnected || snapshot.range.toString() !== snapshot.rangeText) return false;
+      if (!snapshot.editableRoot.isConnected || snapshot.range.toString() !== snapshot.rangeText) return;
       let editingHost = snapshot.editableRoot;
       while (editingHost.parentElement?.isContentEditable) editingHost = editingHost.parentElement;
       editingHost.focus({ preventScroll: true });
@@ -1277,7 +1275,6 @@
       sel.removeAllRanges();
       sel.addRange(snapshot.range.cloneRange());
     }
-    return snapshotStillSelected(snapshot);
   }
 
   // Writes the previewed result over the original selection
@@ -1289,15 +1286,13 @@
     btn.addEventListener('mousedown', (e) => e.preventDefault()); // keep the page's focus and selection
     btn.addEventListener('click', async () => {
       btn.disabled = true;
-      const wasSelected = snapshotStillSelected(snapshot);
-      let ok = restoreSelection(snapshot);
-      if (ok && !wasSelected) {
+      if (!snapshotStillSelected(snapshot)) {
+        restoreSelection(snapshot);
         // Rich editors sync their own selection from async focus/selectionchange events
         await new Promise(resolve => setTimeout(resolve, 50));
         if (!btn.isConnected) return; // closed meanwhile
       }
-      ok = ok && replaceSelectedText(text, snapshot);
-      if (ok) {
+      if (replaceSelectedText(text, snapshot)) {
         hideOverlay();
       } else {
         btn.textContent = 'Text changed';

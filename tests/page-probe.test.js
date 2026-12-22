@@ -2,11 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { probeSelection, SELECTION_RULES } from '../lib/page-probe.js';
+import { asInjected } from './helpers.js';
 
-// chrome.scripting.executeScript serializes the function source, so every
-// test runs a copy rebuilt from that source: a reference to module scope
-// would throw here exactly as it would in the page
-const injected = new Function(`return (${probeSelection.toString()})`)();
+const injected = asInjected(probeSelection);
 
 const PAGE = { title: 'Doc title', url: 'https://example.com/doc' };
 

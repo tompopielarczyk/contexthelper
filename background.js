@@ -3,10 +3,8 @@ import { callAI } from './lib/api-client.js';
 import { sendWebhook, renderTemplate, floatingOriginsForHost, isHostStillNeeded } from './lib/webhook.js';
 import {
   shouldStream, createThrottle, isRetryableError,
-  ASK_ACTION_ID, pickLLMConfig, resolveActionConfig, sanitizeConversation, buildRefineMessages,
-  resolveRefineInstruction, sanitizeClientId, buildAskPrompt, missingApiKeyError, nextChunk,
-  stripEchoedFence, resultConversation,
-  ACTION_MODEL_REMOVED_MESSAGE, NO_MODEL_MESSAGE, ASK_NEEDS_LLM_MESSAGE
+  ASK_ACTION_ID, ASK_NEEDS_LLM_MESSAGE, pickLLMConfig, resolveRun, sanitizeConversation, buildRefineMessages,
+  resolveRefineInstruction, sanitizeClientId, buildAskPrompt, nextChunk, stripEchoedFence, resultConversation
 } from './lib/chat.js';
 import {
   buildActionPrompt, templateUsesPageVars, surroundingText, sanitizePageVars, buildPageText, MAX_PAGE_CHARS
@@ -442,16 +440,7 @@ async function handleRefine({ actionId, conversation, preset, instruction, sourc
   await runChat(tab, settings, async () => {
     if (optionError) throw optionError;
     if (!cleanConversation) throw new Error('This result can no longer be refined');
-    const isAsk = actionId === ASK_ACTION_ID;
-    const action = isAsk ? null : settings.actions.find(a => a.id === actionId);
-    if (!isAsk && !action) throw new Error('Action no longer exists');
-    const config = isAsk
-      ? pickLLMConfig(settings.modelConfigs)
-      : resolveActionConfig(settings.modelConfigs, action);
-    if (!config) {
-      if (isAsk) throw new Error('No LLM model configured');
-      throw new Error(action.modelConfigId ? ACTION_MODEL_REMOVED_MESSAGE : NO_MODEL_MESSAGE);
-    }
+    const { action, config } = resolveRun(settings, actionId);
     if (config.provider === 'deepl') throw new Error('Refine is not available for DeepL');
 
     return {
@@ -591,8 +580,7 @@ async function handleRunAsk({ question, selectionText, page }, sender, clientId 
 // for `target`) — always a tooltip answer, first LLM config
 function runAsk(question, target, tab, settings, clientId = null) {
   return runChat(tab, settings, async () => {
-    const config = pickLLMConfig(settings.modelConfigs);
-    if (!config) throw new Error(ASK_NEEDS_LLM_MESSAGE);
+    const { config } = resolveRun(settings, ASK_ACTION_ID);
     const page = target.page ? await readPage(tab.id) : null;
     const text = page ? page.text : target.selectionText;
     const prompt = buildAskPrompt(question, text);
@@ -628,10 +616,7 @@ function runAction(action, { selectionText, editable, pageVars = null }, tab, se
   // context captured with the original selection instead of re-reading the page
   const retrySpec = { kind: 'action', actionId: action.id, selectionText, editable: !!editable };
   return runChat(tab, settings, async () => {
-    const config = resolveActionConfig(settings.modelConfigs, action);
-    if (!config) {
-      throw new Error(action.modelConfigId ? ACTION_MODEL_REMOVED_MESSAGE : NO_MODEL_MESSAGE);
-    }
+    const { config } = resolveRun(settings, action.id);
 
     // DeepL takes the raw selection (no prompt template, no system prompt)
     const isDeepL = config.provider === 'deepl';
@@ -742,8 +727,6 @@ async function runChat(tab, settings, buildRequest, retrySpec = null, clientId =
     if (signal.aborted) return;
 
     const { config, messages, prompt, systemPrompt, targetLang, displayMode, editable, meta } = request;
-    const keyError = missingApiKeyError(config);
-    if (keyError) throw new Error(keyError); // before aiCallStarted: no Retry
     const isDeepL = config.provider === 'deepl';
     const streaming = shouldStream({ provider: config.provider, displayMode, editable });
     if (streaming) {
@@ -759,11 +742,7 @@ async function runChat(tab, settings, buildRequest, retrySpec = null, clientId =
 
     aiCallStarted = true;
     const rawResult = await callAI({
-      provider: config.provider,
-      apiKey: config.apiKey,
-      model: config.model,
-      baseUrl: config.baseUrl,
-      effort: config.effort,
+      ...config,
       prompt,
       messages,
       systemPrompt,
@@ -796,7 +775,7 @@ async function runChat(tab, settings, buildRequest, retrySpec = null, clientId =
       tooltipSettings,
       actionId: meta.actionId,
       sourceText: meta.sourceText,
-      note: meta.note || '',
+      note: meta.note,
       // DeepL has no conversation to continue
       // (too long to refine later → null, and the tooltip shows no Refine)
       conversation: isDeepL ? null : resultConversation(messages, result),
@@ -856,23 +835,25 @@ async function runSelectionProbe(tabId, { frameId = null, withContext = false } 
 /**
  * The selection for the keyboard paths: `{ text, editable, sensitive, isPdf }`,
  * or null on a restricted page. `sensitive` = a password or payment field
- * holds the selection (its text is never read). `isPdf` = the tab shows a PDF.
+ * holds the selection (its text is never read). `isPdf` = the tab shows a PDF
+ * (set only when the page itself has no selection).
  */
 async function getSelectionFromTab(tabId) {
   const probe = await runSelectionProbe(tabId);
   if (!probe) return null;
-  const selection = { text: probe.text || '', editable: !!probe.editable, sensitive: !!probe.sensitive, isPdf: false };
+  const selection = { text: probe.text || '', editable: !!probe.editable, sensitive: !!probe.sensitive };
   if (selection.text || selection.sensitive) return selection;
 
   // allFrames: the PDF may also be embedded in the page
   const frames = await chrome.scripting.executeScript({
     target: { tabId, allFrames: true },
-    func: probePdfSelection
+    func: probePdfSelection,
+    injectImmediately: true // do not wait for slow iframes to finish loading
   }).catch(() => []);
-  const text = frames.find(frame => frame.result)?.result;
   return {
-    ...selection,
-    ...(text && { text, editable: false }),
+    text: frames.find(frame => frame.result)?.result || '',
+    editable: false,
+    sensitive: false,
     isPdf: frames.some(frame => frame.frameId === 0 && typeof frame.result === 'string')
   };
 }

@@ -4,7 +4,7 @@ import {
   ASK_ACTION_ID, shouldStream, createThrottle, isRetryableError, stripEchoedFence, resultConversation
 } from './lib/chat.js';
 import { buildPanelRequest } from './lib/panel.js';
-import { resolveTheme, THEME_BOOT_KEY } from './lib/theme.js';
+import { resolveTheme, persistThemeBootValue } from './lib/theme.js';
 
 const RENDER_THROTTLE_MS = 100;
 
@@ -20,9 +20,7 @@ let conversation = null; // what a follow-up continues, null when it cannot
 async function loadSettings() {
   const { actions, darkMode } = await getSettings();
   themePreference = darkMode;
-  try {
-    localStorage.setItem(THEME_BOOT_KEY, darkMode); // read by theme-boot.js on the next open
-  } catch { /* storage blocked — boot falls back to the system theme */ }
+  persistThemeBootValue(darkMode);
   applyTheme();
 
   $('actions').replaceChildren(...actions.map((action) => {
@@ -94,10 +92,9 @@ async function run(spec) {
     if (signal.aborted) return;
 
     const { config, messages, prompt, systemPrompt, targetLang } = buildPanelRequest(settings, spec);
-    const { provider, apiKey, model, baseUrl, effort } = config;
-    const streaming = shouldStream({ provider, displayMode: 'tooltip', editable: false });
+    const streaming = shouldStream({ provider: config.provider, displayMode: 'tooltip', editable: false });
     const answer = await callAI({
-      provider, apiKey, model, baseUrl, effort, messages, prompt, systemPrompt, targetLang, signal,
+      ...config, messages, prompt, systemPrompt, targetLang, signal,
       onDelta: streaming ? (text) => { partialText = text; throttle.call(text); } : undefined
     });
     if (signal.aborted) return;

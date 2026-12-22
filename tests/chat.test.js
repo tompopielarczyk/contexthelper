@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   shouldStream, pickLLMConfig, ASK_ACTION_ID, createThrottle, isRetryableError, buildAskPrompt, stripEchoedFence, resultConversation,
   buildRefineMessages, sanitizeConversation, REFINE_PRESETS, MAX_CONVERSATION_MESSAGES,
-  resolveRefineInstruction, sanitizeClientId, missingApiKeyError, nextChunk, resolveActionConfig
+  resolveRefineInstruction, sanitizeClientId, missingApiKeyError, nextChunk, resolveActionConfig, resolveRun, ASK_NEEDS_LLM_MESSAGE
 } from '../lib/chat.js';
 
 test('shouldStream truth table', () => {
@@ -240,4 +240,18 @@ test('resultConversation is null when a message is too long to refine later', ()
   assert.deepEqual(ok, [{ role: 'user', content: 'p' }, { role: 'assistant', content: 'r' }]);
   assert.equal(resultConversation([{ role: 'user', content: 'x'.repeat(100_001) }], 'r'), null);
   assert.equal(resultConversation([{ role: 'user', content: 'p' }], 'y'.repeat(100_001)), null);
+});
+
+test('resolveRun gives the action and config of a run, or a readable error', () => {
+  const llm = { id: 'l', provider: 'openai', apiKey: 'k' };
+  const deepl = { id: 'd', provider: 'deepl', apiKey: 'k' };
+  const action = { id: 'a', modelConfigId: '' };
+  const settings = { actions: [action, { id: 'gone', modelConfigId: 'x' }], modelConfigs: [deepl, llm] };
+  assert.deepEqual(resolveRun(settings, 'a'), { action, config: deepl });
+  assert.deepEqual(resolveRun(settings, ASK_ACTION_ID), { action: null, config: llm });
+  assert.throws(() => resolveRun(settings, 'nope'), /Action no longer exists/);
+  assert.throws(() => resolveRun(settings, 'gone'), /model was removed/);
+  assert.throws(() => resolveRun({ ...settings, modelConfigs: [] }, 'a'), /No model configured/);
+  assert.throws(() => resolveRun({ ...settings, modelConfigs: [deepl] }, ASK_ACTION_ID), { message: ASK_NEEDS_LLM_MESSAGE });
+  assert.throws(() => resolveRun({ ...settings, modelConfigs: [{ ...llm, apiKey: '' }] }, 'a'), /Missing API key/);
 });
