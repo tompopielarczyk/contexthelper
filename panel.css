@@ -1,0 +1,72 @@
+/* Side panel layout; variables, inputs, buttons and dark mode come from options.css */
+.panel,
+.panel-output {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.panel {
+  padding: 16px 14px;
+}
+
+.panel-text {
+  display: block;
+  resize: vertical;
+  min-height: 80px;
+}
+
+.panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Long action names wrap instead of widening a narrow panel */
+.panel-actions .btn {
+  max-width: 100%;
+  padding: 6px 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.panel-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.panel-row .input,
+.panel-status {
+  flex: 1;
+  min-width: 0;
+}
+
+.panel-row .btn-spinner {
+  flex-shrink: 0;
+}
+
+.panel-status {
+  font-size: 13px;
+  color: var(--gray-600);
+  overflow-wrap: anywhere;
+}
+
+.panel-error {
+  overflow-wrap: anywhere;
+}
+
+.panel-result {
+  padding: 12px;
+  background: #fff;
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius);
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+[data-theme="dark"] .panel-result {
+  background: #1a1f2e;
+}

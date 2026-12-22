@@ -7,6 +7,7 @@ ContextHelper is a browser extension that runs AI-powered actions (translation, 
 ## What data the extension processes
 
 - **Selected text** — the text you explicitly select and run an action on (or ask a question about) is sent directly from your browser to the AI provider you configured (Anthropic, OpenAI, Google Gemini, OpenRouter, DeepL, or a custom OpenAI-compatible endpoint you set up). Follow-up and refine requests resend the previous answer together with your instruction. Nothing is sent anywhere else.
+- **Pasted text** — text you paste into the side panel (opened with the toolbar icon) is sent to the same AI provider only when you run an action or ask a question there. The panel does not read the clipboard or the current page, and it does not store the text or the result.
 - **Surrounding text, page URL and title** — sent to your AI provider **only** for actions with **Page context** ticked (surrounding text, URL and title) or whose template uses the `{{pageUrl}}` or `{{pageTitle}}` placeholder. The surrounding text is the paragraph (or text field) around your selection, plus neighbouring paragraphs when it is short, limited to about 2000 characters; the values of password and payment-card fields are never read. The page URL and title are also included in a webhook payload if you configure a webhook and press its send button in the result tooltip.
 - **Page text** — sent to your AI provider **only** when you choose **Summarize page** or submit a question with **Ask about this page**: the visible main text of the page (up to 24,000 characters), its title and URL. Values typed into form fields are not included.
 - **Last result** — the last answer on a page stays in that page's memory for **Reopen last result**. It is never written to disk and is gone when you close or leave the page.
@@ -39,6 +40,7 @@ If you configure webhooks, the rendered payload (AI result, source text, page UR
 - **Host access to AI provider APIs** — required to call the providers listed above.
 - **Optional host access** (granted per-site by you) — used only for the optional floating selection button, for webhook endpoints you add, and for custom model endpoints you add.
 - **contextMenus, storage, activeTab, scripting** — used to show the action menu, store your settings, and display the result overlay on the current tab.
+- **sidePanel** — used to open the side panel with the paste box when you click the toolbar icon.
 
 ## Contact
 

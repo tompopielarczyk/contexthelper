@@ -1,11 +1,12 @@
-import { getSettings, saveSettings, onSettingsChanged, isFirstRun, markInitialized, customOrigins } from './lib/storage.js';
-import { callAI, initRejectedTuning } from './lib/api-client.js';
+import { getSettings, saveSettings, onSettingsChanged, isFirstRun, markInitialized, customOrigins, loadRejectedTuning } from './lib/storage.js';
+import { callAI } from './lib/api-client.js';
 import { sendWebhook, renderTemplate, floatingOriginsForHost, isHostStillNeeded } from './lib/webhook.js';
 import {
   shouldStream, createThrottle, isRetryableError,
   ASK_ACTION_ID, pickLLMConfig, resolveActionConfig, sanitizeConversation, buildRefineMessages,
   resolveRefineInstruction, sanitizeClientId, buildAskPrompt, missingApiKeyError, nextChunk,
-  stripEchoedFence, resultConversation
+  stripEchoedFence, resultConversation,
+  ACTION_MODEL_REMOVED_MESSAGE, NO_MODEL_MESSAGE, ASK_NEEDS_LLM_MESSAGE
 } from './lib/chat.js';
 import {
   buildActionPrompt, templateUsesPageVars, surroundingText, sanitizePageVars, buildPageText, MAX_PAGE_CHARS
@@ -26,14 +27,6 @@ let _menuRebuildQueue = Promise.resolve();
 // tabId → { controller, requestId } of the run currently owning that tab
 const _abortControllersByTab = new Map();
 
-// Parameters a model rejected, kept for the browser session: without it every
-// worker restart would pay for the rejected request again
-const rejectedTuningReady = chrome.storage.session.get({ rejectedTuning: [] })
-  .catch(() => ({ rejectedTuning: [] }))
-  .then(({ rejectedTuning }) => initRejectedTuning(rejectedTuning, (keys) => {
-    chrome.storage.session.set({ rejectedTuning: keys }).catch(() => {});
-  }));
-
 const CHUNK_THROTTLE_MS = 100;
 // Every 20 s while a run is in flight: an extension API call resets the
 // worker's idle timer, and AI_HEARTBEAT tells the page the run is alive
@@ -43,8 +36,6 @@ const SENSITIVE_FIELD_MESSAGE = 'ContextHelper does not send password or payment
 // Fail-closed case: the field's frame cannot be scripted (cross-origin or
 // about:blank editor iframe, closed shadow root), so we cannot tell
 const UNCHECKABLE_FIELD_MESSAGE = "ContextHelper can't check this embedded field, so nothing was sent. Copy the text into a regular text field and try again";
-const ACTION_MODEL_REMOVED_MESSAGE = "This action's model was removed — pick another in settings";
-const NO_MODEL_MESSAGE = 'No model configured. Please add a model in the extension settings.';
 
 // Must register listeners synchronously — survives service worker restarts
 chrome.contextMenus.onClicked.addListener(handleMenuClick);
@@ -70,6 +61,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     handleRunAsk(message, sender, sanitizeClientId(message.clientId));
   }
 });
+
+// The toolbar icon opens panel.html. Top level: set again on every worker start;
+// `?.` because some Chromium browsers have no sidePanel, and a throw here would stop the worker
+chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
 chrome.runtime.onInstalled.addListener(async () => {
   await rebuildContextMenu();
@@ -546,8 +541,6 @@ async function handleCommand(command, tab) {
   }
 }
 
-const ASK_NEEDS_LLM_MESSAGE = 'Ask needs an LLM model — add one in the extension settings (DeepL cannot answer questions)';
-
 const SUMMARIZE_PAGE_QUESTION = 'Summarize this page: the main point first, then the key facts, numbers and conclusions, in at most eight short sentences. ' +
   'Ignore menus, ads and other page chrome. Answer in the language of the page.';
 
@@ -739,7 +732,7 @@ async function runChat(tab, settings, buildRequest, retrySpec = null, clientId =
       if (!ended && !signal.aborted) sendHeartbeat();
     }, KEEPALIVE_INTERVAL_MS);
 
-    await rejectedTuningReady;
+    await loadRejectedTuning();
     const request = await buildRequest();
     if (signal.aborted) return;
 

@@ -31,6 +31,7 @@
   - right-click → **ContextHelper** menu
   - keyboard shortcuts (4 configurable slots)
   - optional floating button next to your selection — opt-in per site
+- **Side panel for pasted text** — click the toolbar icon, paste text from Google Docs, a PDF or another app, and run your actions or ask a question about it
 - **Results your way** — preview the answer in a resizable tooltip, then **Replace** or **Copy**; or let an action write straight into the field. Ctrl+Z brings the original back
 - **Webhooks** — send any result to n8n / Make / Zapier / Notion with a fully customizable JSON payload template, one click from the tooltip
 - **Live model lists** — model pickers load current models from each provider's API, with offline fallback
@@ -90,6 +91,10 @@ No build step — plain JavaScript, zero dependencies.
 
 Assign an action to one of 4 slots in the options; change the key combos at `chrome://extensions/shortcuts` (defaults: `Ctrl+Shift+1..4`).
 
+### Side panel
+
+Click the ContextHelper icon on the toolbar, paste the text (`Ctrl+V`) and pick an action or ask a question. Use it where the extension cannot read a selection: Google Docs, PDFs, embedded frames, other apps. The page title, URL and surrounding text are not sent from the panel.
+
 ### Floating button
 
 Right-click on a page → **ContextHelper** → *Floating button: enable on this domain*. The permission is requested for that single domain only. Configure the pinned action, emoji, color, and delay in the options — or enable it for all sites if you prefer.
@@ -106,6 +111,7 @@ Chrome Manifest V3, vanilla JS, no bundler, no dependencies.
 background.js   service worker — context menu, shortcuts, AI calls
 content.js      page overlay — tooltip, spinner, floating button (Shadow DOM)
 options.*       settings page
+panel.*         side panel — actions on pasted text
 lib/            API clients, storage, webhook delivery
 ```
 

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { saveSettings, customOrigins, getSettings, actionsSyncUsage, getDefaultSystemPrompt } from '../lib/storage.js';
+import { saveSettings, customOrigins, getSettings, actionsSyncUsage, getDefaultSystemPrompt, loadRejectedTuning } from '../lib/storage.js';
+import { callAI, initRejectedTuning } from '../lib/api-client.js';
+import { stubFetch, json } from './helpers.js';
 
 function validSettings(overrides = {}) {
   return {
@@ -386,4 +388,24 @@ test('the 1.0.x default system prompt, saved by every old Save, is replaced by t
   assert.equal((await getSettings()).systemPrompt, getDefaultSystemPrompt());
   stored.sync.systemPrompt = 'My own prompt';
   assert.equal((await getSettings()).systemPrompt, 'My own prompt');
+});
+
+test('loadRejectedTuning keeps what another extension page stored since the last run', async (t) => {
+  const session = {};
+  globalThis.chrome = { storage: { session: {
+    get: async (defaults) => ({ ...defaults, ...session }),
+    set: async (payload) => Object.assign(session, payload)
+  } } };
+  t.after(() => initRejectedTuning([], () => {}));
+  stubFetch(t, (url, options, n) => n === 1
+    ? json({ error: { message: 'temperature is not supported' } }, 400)
+    : json({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }));
+
+  await loadRejectedTuning();
+  session.rejectedTuning = ['from-the-worker'];
+  await loadRejectedTuning();
+  await callAI({ provider: 'custom', baseUrl: 'http://localhost:9/v1', model: 'sync-test', apiKey: '', prompt: 'x' });
+
+  assert.ok(session.rejectedTuning.includes('from-the-worker'));
+  assert.ok(session.rejectedTuning.some(key => key.includes('sync-test|temperature')));
 });

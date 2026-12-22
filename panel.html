@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ContextHelper</title>
+  <link rel="stylesheet" href="options.css">
+  <link rel="stylesheet" href="panel.css">
+  <script src="theme-boot.js"></script>
+</head>
+<body>
+  <main class="panel">
+    <h1 class="brand-name">ContextHelper</h1>
+
+    <div>
+      <label class="field-label" for="sourceText">Text</label>
+      <textarea id="sourceText" class="input panel-text" rows="7" autocomplete="off" autofocus
+        placeholder="Paste text here (Ctrl+V)"></textarea>
+    </div>
+
+    <div id="actions" class="panel-actions" role="group" aria-label="Actions"></div>
+
+    <form id="askForm">
+      <label class="field-label" for="question">Ask about this text</label>
+      <div class="panel-row">
+        <input type="text" id="question" class="input" autocomplete="off" required>
+        <button type="submit" class="btn btn-secondary">Ask</button>
+      </div>
+    </form>
+
+    <section class="panel-output" aria-label="Result">
+      <div class="panel-row">
+        <span id="spinner" class="btn-spinner" hidden></span>
+        <p id="status" class="panel-status" role="status"></p>
+        <button type="button" id="cancelBtn" class="btn btn-secondary" hidden>Cancel</button>
+        <button type="button" id="copyBtn" class="btn btn-secondary" hidden>Copy</button>
+      </div>
+      <p id="error" class="test-result error panel-error" role="alert" hidden></p>
+      <button type="button" id="retryBtn" class="btn btn-secondary" hidden>↻ Retry</button>
+      <button type="button" id="settingsBtn" class="btn btn-secondary" hidden>Open settings</button>
+      <div id="result" class="panel-result" hidden></div>
+      <form id="followForm" hidden>
+        <label class="field-label" for="instruction">Follow up</label>
+        <div class="panel-row">
+          <input type="text" id="instruction" class="input" autocomplete="off" required>
+          <button type="submit" class="btn btn-secondary">Send</button>
+        </div>
+      </form>
+    </section>
+  </main>
+  <script type="module" src="panel.js"></script>
+</body>
+</html>
