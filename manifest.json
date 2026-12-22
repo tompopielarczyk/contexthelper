@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ContextHelper",
   "version": "1.3.0",
-  "description": "AI actions on selected text. Supports Anthropic, OpenAI, Gemini, OpenRouter, DeepL and local OpenAI-compatible models.",
+  "description": "AI actions on selected text and pages. Supports Anthropic, OpenAI, Gemini, OpenRouter, DeepL and local OpenAI-compatible models.",
   "permissions": [
     "contextMenus",
     "storage",

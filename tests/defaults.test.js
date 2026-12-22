@@ -37,6 +37,10 @@ test('default set: ids unique, {{text}} last and unfenced (the placeholder fence
   assert.ok(quote.template.includes('{{pageTitle}}') && quote.template.includes('{{pageUrl}}'));
 });
 
+test('default writing actions show a preview (Replace button) instead of overwriting the field', () => {
+  assert.deepEqual([...new Set(getDefaultActions('pl').map(a => a.displayMode))], ['tooltip']);
+});
+
 test('the system prompt fences the text and forbids markdown', () => {
   const p = getDefaultSystemPrompt();
   assert.match(p, /<text>/);

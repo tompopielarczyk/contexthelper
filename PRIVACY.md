@@ -1,13 +1,15 @@
 # ContextHelper — Privacy Policy
 
-_Last updated: 2026-10-22_
+_Last updated: 2026-12-22_
 
-ContextHelper is a browser extension that runs AI-powered actions (translation, summarization, rewriting, etc.) on text you select on a web page, using AI providers **you** configure with **your own** API keys.
+ContextHelper is a browser extension that runs AI-powered actions (translation, summarization, rewriting, etc.) on text you select on a web page, or on the page itself when you ask for it, using AI providers **you** configure with **your own** API keys.
 
 ## What data the extension processes
 
 - **Selected text** — the text you explicitly select and run an action on (or ask a question about) is sent directly from your browser to the AI provider you configured (Anthropic, OpenAI, Google Gemini, OpenRouter, DeepL, or a custom OpenAI-compatible endpoint you set up). Follow-up and refine requests resend the previous answer together with your instruction. Nothing is sent anywhere else.
 - **Surrounding text, page URL and title** — sent to your AI provider **only** for actions with **Page context** ticked (surrounding text, URL and title) or whose template uses the `{{pageUrl}}` or `{{pageTitle}}` placeholder. The surrounding text is the paragraph (or text field) around your selection, plus neighbouring paragraphs when it is short, limited to about 2000 characters; the values of password and payment-card fields are never read. The page URL and title are also included in a webhook payload if you configure a webhook and press its send button in the result tooltip.
+- **Page text** — sent to your AI provider **only** when you choose **Summarize page** or submit a question with **Ask about this page**: the visible main text of the page (up to 24,000 characters), its title and URL. Values typed into form fields are not included.
+- **Last result** — the last answer on a page stays in that page's memory for **Reopen last result**. It is never written to disk and is gone when you close or leave the page.
 - **API keys** — stored locally in your browser (`chrome.storage.local`). They are only ever sent to the corresponding provider's official API endpoint, or — for a custom endpoint — to the base URL you entered for it. They are **not** synced to your Google account and never leave your machine otherwise, unless you export your settings yourself.
 - **Settings** (actions, appearance, keyboard shortcut slots) — stored via `chrome.storage.sync` so they follow your Chrome profile. They contain no secrets.
 - **Settings export** — only when you click **Export settings** on the options page, all settings, including API keys and webhook tokens in plain text, are saved to a file on your computer. The extension does not send that file anywhere; keep it private and delete it when you no longer need it.

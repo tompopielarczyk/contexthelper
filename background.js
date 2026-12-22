@@ -7,13 +7,18 @@ import {
   resolveRefineInstruction, sanitizeClientId, buildAskPrompt, missingApiKeyError, nextChunk,
   stripEchoedFence, resultConversation
 } from './lib/chat.js';
-import { buildActionPrompt, templateUsesPageVars, surroundingText, sanitizePageVars } from './lib/prompt.js';
+import {
+  buildActionPrompt, templateUsesPageVars, surroundingText, sanitizePageVars, buildPageText, MAX_PAGE_CHARS
+} from './lib/prompt.js';
 import { COMMAND_SLOT_RE, getShortcutsBySlot } from './lib/shortcuts.js';
-import { probeSelection, SELECTION_RULES } from './lib/page-probe.js';
+import { probeSelection, probePageText, SELECTION_RULES } from './lib/page-probe.js';
 
 const MENU_PARENT_ID = 'contexthelper-parent';
 const FLOATING_MENU_ID = 'contexthelper-floating-toggle';
 const ASK_MENU_ID = 'contexthelper-ask';
+const ASK_PAGE_MENU_ID = 'contexthelper-ask-page';
+const SUMMARIZE_PAGE_MENU_ID = 'contexthelper-summarize-page';
+const REOPEN_MENU_ID = 'contexthelper-reopen';
 const ASK_COMMAND = 'ask-selection';
 const FLOATING_SCRIPT_ID = 'contexthelper-floating';
 
@@ -124,12 +129,13 @@ async function rebuildContextMenuNow() {
 
   const shortcutBySlot = await getShortcutsBySlot();
 
-  // Parent also matches 'page' so the floating-button toggle is reachable
-  // without a selection; action items stay selection-only.
+  // Parent also matches 'page' (page questions, floating-button toggle) and
+  // 'editable' (Reopen last result, right after a preview over a text field);
+  // action items stay selection-only.
   await createMenuItem({
     id: MENU_PARENT_ID,
     title: 'ContextHelper',
-    contexts: ['selection', 'page']
+    contexts: ['selection', 'page', 'editable']
   });
 
   for (const action of actions) {
@@ -147,6 +153,24 @@ async function rebuildContextMenuNow() {
     parentId: MENU_PARENT_ID,
     title: 'Ask about selection…',
     contexts: ['selection']
+  });
+  await createMenuItem({
+    id: ASK_PAGE_MENU_ID,
+    parentId: MENU_PARENT_ID,
+    title: 'Ask about this page…',
+    contexts: ['page']
+  });
+  await createMenuItem({
+    id: SUMMARIZE_PAGE_MENU_ID,
+    parentId: MENU_PARENT_ID,
+    title: 'Summarize page',
+    contexts: ['page']
+  });
+  await createMenuItem({
+    id: REOPEN_MENU_ID,
+    parentId: MENU_PARENT_ID,
+    title: 'Reopen last result',
+    contexts: ['selection', 'page', 'editable']
   });
 
   await createMenuItem({
@@ -198,7 +222,23 @@ async function handleMenuClick(info, tab) {
     if (!info.selectionText?.trim()) return;
     const settings = await getSettings();
     if (await blockSensitiveMenuSelection(info, tab, settings)) return;
-    await showAskPrompt(tab, info.selectionText, settings);
+    await showAskPrompt(tab, { selectionText: info.selectionText }, settings);
+    return;
+  }
+
+  if (info.menuItemId === ASK_PAGE_MENU_ID) {
+    await showAskPrompt(tab, { page: true }, await getSettings());
+    return;
+  }
+
+  if (info.menuItemId === SUMMARIZE_PAGE_MENU_ID) {
+    await runAsk(SUMMARIZE_PAGE_QUESTION, { page: true }, tab, await getSettings());
+    return;
+  }
+
+  if (info.menuItemId === REOPEN_MENU_ID) {
+    const { tooltipSettings } = await getSettings();
+    if (await ensureContentScript(tab.id)) await sendToTab(tab.id, { type: 'REOPEN_RESULT', tooltipSettings });
     return;
   }
 
@@ -496,13 +536,11 @@ async function handleCommand(command, tab) {
     await showTabNotice(tab.id, SENSITIVE_FIELD_MESSAGE, settings);
     return;
   }
-  if (!selection.text.trim()) {
-    await showTabNotice(tab.id, 'Select some text first', settings);
-    return;
-  }
-
+  const hasText = !!selection.text.trim();
   if (isAsk) {
-    await showAskPrompt(tab, selection.text, settings);
+    await showAskPrompt(tab, hasText ? { selectionText: selection.text } : { page: true }, settings);
+  } else if (!hasText) {
+    await showTabNotice(tab.id, 'Select some text first', settings);
   } else {
     await runAction(action, { selectionText: selection.text, editable: selection.editable }, tab, settings);
   }
@@ -510,8 +548,12 @@ async function handleCommand(command, tab) {
 
 const ASK_NEEDS_LLM_MESSAGE = 'Ask needs an LLM model — add one in the extension settings (DeepL cannot answer questions)';
 
-// Open the question input next to the selection (content.js answers with RUN_ASK)
-async function showAskPrompt(tab, selectionText, settings) {
+const SUMMARIZE_PAGE_QUESTION = 'Summarize this page: the main point first, then the key facts, numbers and conclusions, in at most eight short sentences. ' +
+  'Ignore menus, ads and other page chrome. Answer in the language of the page.';
+
+// Open the question input (content.js answers with RUN_ASK). `target` is
+// { selectionText } or { page: true }; the page is read only once the user asks
+async function showAskPrompt(tab, target, settings) {
   if (!pickLLMConfig(settings.modelConfigs)) {
     await showTabNotice(tab.id, ASK_NEEDS_LLM_MESSAGE, settings);
     return;
@@ -523,7 +565,7 @@ async function showAskPrompt(tab, selectionText, settings) {
   if (!await ensureContentScript(tab.id)) return;
   await sendToTab(tab.id, {
     type: 'ASK_PROMPT',
-    selectionText,
+    ...target,
     tooltipSettings: settings.tooltipSettings
   });
 }
@@ -531,12 +573,12 @@ async function showAskPrompt(tab, selectionText, settings) {
 // Question submitted from the Ask input (or its retry). The page already
 // shows a spinner for `clientId` — every early exit answers with a notice,
 // or that spinner never clears.
-async function handleRunAsk({ question, selectionText }, sender, clientId = null) {
+async function handleRunAsk({ question, selectionText, page }, sender, clientId = null) {
   const tab = sender?.tab;
   if (!tab?.id) return;
 
   const settings = await getSettings();
-  if (typeof selectionText !== 'string' || !selectionText.trim()) {
+  if (page !== true && (typeof selectionText !== 'string' || !selectionText.trim())) {
     await showTabNotice(tab.id, 'Select some text first', settings, clientId);
     return;
   }
@@ -544,15 +586,18 @@ async function handleRunAsk({ question, selectionText }, sender, clientId = null
     await showTabNotice(tab.id, 'Type a question first', settings, clientId);
     return;
   }
-  await runAsk(question, selectionText, tab, settings, clientId);
+  await runAsk(question, page === true ? { page: true } : { selectionText }, tab, settings, clientId);
 }
 
-// Free-form question about the selection — always a tooltip answer, first LLM config
-function runAsk(question, selectionText, tab, settings, clientId = null) {
+// Free-form question about the selection or the whole page (see showAskPrompt
+// for `target`) — always a tooltip answer, first LLM config
+function runAsk(question, target, tab, settings, clientId = null) {
   return runChat(tab, settings, async () => {
     const config = pickLLMConfig(settings.modelConfigs);
     if (!config) throw new Error(ASK_NEEDS_LLM_MESSAGE);
-    const prompt = buildAskPrompt(question, selectionText);
+    const page = target.page ? await readPage(tab.id) : null;
+    const text = page ? page.text : target.selectionText;
+    const prompt = buildAskPrompt(question, text);
     return {
       config,
       messages: [{ role: 'user', content: prompt }],
@@ -560,9 +605,22 @@ function runAsk(question, selectionText, tab, settings, clientId = null) {
       systemPrompt: settings.systemPrompt,
       displayMode: 'tooltip',
       editable: false,
-      meta: { actionId: ASK_ACTION_ID, actionName: 'Ask', sourceText: selectionText }
+      meta: {
+        actionId: ASK_ACTION_ID,
+        actionName: question === SUMMARIZE_PAGE_QUESTION ? 'Summarize page' : 'Ask',
+        sourceText: text,
+        note: page?.truncated ? `Long page: only the first ${MAX_PAGE_CHARS.toLocaleString('en-US')} characters were read` : ''
+      }
     };
-  }, { kind: 'ask', question, selectionText }, clientId);
+  }, { kind: 'ask', question, ...target }, clientId);
+}
+
+// The top frame's main text; throws when there is none (PDF viewer, canvas apps)
+async function readPage(tabId) {
+  const results = await chrome.scripting.executeScript({ target: { tabId }, func: probePageText });
+  const page = buildPageText(results?.[0]?.result);
+  if (!page) throw new Error('ContextHelper found no readable text on this page. Select the text and try again');
+  return page;
 }
 
 // Shared AI flow for text actions — callers guarantee a non-empty selectionText
@@ -610,7 +668,7 @@ function runAction(action, { selectionText, editable, pageVars = null }, tab, se
  * @param {chrome.tabs.Tab} tab
  * @param {object} settings  result of getSettings()
  * @param {() => Promise<{ config, messages, prompt, systemPrompt, targetLang,
- *   displayMode, editable, meta: { actionId, actionName, sourceText } }>} buildRequest
+ *   displayMode, editable, meta: { actionId, actionName, sourceText, note? } }>} buildRequest
  *   throws → AI_ERROR without retry (config problems a retry cannot fix)
  * @param {object | null} retrySpec  attached to AI_ERROR when the AI call
  *   itself failed with a retryable error
@@ -740,6 +798,7 @@ async function runChat(tab, settings, buildRequest, retrySpec = null, clientId =
       tooltipSettings,
       actionId: meta.actionId,
       sourceText: meta.sourceText,
+      note: meta.note || '',
       // DeepL has no conversation to continue
       // (too long to refine later → null, and the tooltip shows no Refine)
       conversation: isDeepL ? null : resultConversation(messages, result),

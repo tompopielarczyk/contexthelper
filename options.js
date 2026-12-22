@@ -143,7 +143,7 @@ async function init() {
   renderActions(settings.actions);
 
   addActionBtn.addEventListener('click', () => {
-    addActionCard({ name: '', template: '{{text}}', displayMode: 'auto', modelConfigId: '', targetLang: '', shortcutSlot: '' });
+    addActionCard({ name: '', template: '{{text}}', displayMode: 'tooltip', modelConfigId: '', targetLang: '', shortcutSlot: '' });
   });
 
   // Floating button (domains are owned by the page context-menu toggle)

@@ -9,6 +9,9 @@
   let activeCleanups = [];
   let activeRequestId = null; // id of the run whose UI is showing; null = none
   let activeSelectionSnapshot = null;
+  let pendingSnapshot = null; // the original selection a page-requested run keeps for Replace
+  // Last result tooltip, for "Reopen last result": this page's memory only
+  let lastResult = null;
   // Runs the page requested itself (refine, retry) show the spinner before
   // the background's AI_PROCESSING_START; the clientId ties the two together
   let pendingClientId = null; // clientId of the spinner shown ahead of START
@@ -77,6 +80,12 @@
         if (pendingClientId !== null && message.clientId !== pendingClientId) {
           markClientIdDismissed(pendingClientId);
         }
+        // A refine or retry works on the original selection: by now the focus
+        // may be in the tooltip's own input
+        activeSelectionSnapshot = pendingClientId !== null && message.clientId === pendingClientId
+          ? pendingSnapshot
+          : captureInsertionSnapshot();
+        pendingSnapshot = null;
         pendingClientId = null;
         clearStartWatchdog();
         if (message.requestId !== undefined) {
@@ -85,7 +94,6 @@
         }
         streamShownLength = 0;
         streamDesynced = false;
-        activeSelectionSnapshot = captureInsertionSnapshot();
         hideFloatingButton();
         showLoading(ts);
         break;
@@ -120,6 +128,8 @@
             ? { webhooks: message.webhooks, webhookData: message.webhookData }
             : null,
           position,
+          note: message.note || '',
+          snapshot: replaceableSnapshot(message.sourceText),
           // Not for an insert-mode fallback: refining there is not offered
           refine: message.conversation && mode !== 'insert'
             ? { actionId: message.actionId, conversation: message.conversation, sourceText: message.sourceText }
@@ -141,24 +151,32 @@
         if (activeRequestId === null || message.requestId !== activeRequestId) return;
         activeRequestId = null;
         clearCompletionWatchdog();
-        activeSelectionSnapshot = null; // a retry's START takes a new one
+        const snapshot = activeSelectionSnapshot;
+        activeSelectionSnapshot = null;
         const position = getStreamingPosition();
         hideOverlay();
         showErrorTooltip(message.message, ts, {
           retry: message.retry || null,
           partialText: message.partialText || '',
-          position
+          position,
+          snapshot
         });
         break;
       }
       case 'ASK_PROMPT': {
-        if (typeof message.selectionText !== 'string' || !message.selectionText.trim()) return;
+        if (!message.page && (typeof message.selectionText !== 'string' || !message.selectionText.trim())) return;
         // A run still showing here would replace the input with its result
         cancelActiveRun();
         hideFloatingButton();
-        showAskInput(message.selectionText, ts);
+        showAskInput(message.page ? { page: true } : { selectionText: message.selectionText }, ts);
         break;
       }
+      case 'REOPEN_RESULT':
+        if (activeRequestId !== null || pendingClientId !== null) return; // never drop a paid run
+        hideFloatingButton();
+        if (lastResult) showResultTooltip(lastResult.text, ts, lastResult.opts);
+        else showErrorTooltip('No result to reopen on this page', ts);
+        break;
     }
   });
 
@@ -519,7 +537,8 @@
    *   renders the refine bar (absent for DeepL and insert results).
    */
   function showResultTooltip(text, ts, opts = {}) {
-    const { sendContext = null, position = null, refine = null } = opts;
+    const { sendContext = null, position = null, refine = null, note = '', snapshot = null } = opts;
+    lastResult = { text, opts };
     ensureShadowHost();
     hideOverlay();
 
@@ -541,14 +560,15 @@
     const actions = document.createElement('div');
     actions.className = 'cmn-actions';
 
-    const copyBtn = createCopyButton(text, 'Copy', 'cmn-btn-primary');
+    const copyBtn = createCopyButton(text, 'Copy', snapshot ? 'cmn-btn-send' : 'cmn-btn-primary');
 
-    const refineControls = refine ? createRefineControls(refine, ts) : null;
+    const refineControls = refine ? createRefineControls(refine, ts, snapshot) : null;
     if (refineControls) actions.appendChild(refineControls.menu);
     if (sendContext) {
       actions.appendChild(createWebhookSendControl(sendContext));
     }
     actions.appendChild(copyBtn);
+    if (snapshot) actions.appendChild(createReplaceButton(text, snapshot));
 
     // Visible grip over the native (barely visible) resize handle
     const resizeGrip = document.createElement('div');
@@ -557,6 +577,12 @@
 
     el.appendChild(closeBtn);
     el.appendChild(content);
+    if (note) {
+      const noteEl = document.createElement('div');
+      noteEl.className = 'cmn-note';
+      noteEl.textContent = note;
+      el.appendChild(noteEl);
+    }
     if (refineControls) el.appendChild(refineControls.followUp);
     el.appendChild(actions);
     appendAndClampOverlay(el, pos);
@@ -591,10 +617,12 @@
   // Ask the background for a run the page itself started (refine, retry):
   // the spinner shows at once, and the clientId lets a dismissal that lands
   // before AI_PROCESSING_START still stop the run (see cancelActiveRun).
-  function requestRun(message, ts) {
+  // `snapshot` is the original selection, kept for the result's Replace.
+  function requestRun(message, ts, snapshot = null) {
     const clientId = newClientId();
     showLoading(ts);
     pendingClientId = clientId;
+    pendingSnapshot = snapshot;
     // Every background path must answer with START; if none comes, the
     // request was lost — show an error instead of spinning forever, and
     // mark the id dismissed so a very late START only cancels the run
@@ -629,10 +657,10 @@
   // (left end of the Send/Copy row) and the follow-up input on its own row
   // above. Each sends REFINE_ACTION through requestRun; presets are resolved
   // by key in the background (REFINE_PRESETS in lib/chat.js).
-  function createRefineControls({ actionId, conversation, sourceText }, ts) {
+  function createRefineControls({ actionId, conversation, sourceText }, ts, snapshot) {
     const submit = (extra) => requestRun({
       type: 'REFINE_ACTION', actionId, conversation, sourceText, ...extra
-    }, ts);
+    }, ts, snapshot);
 
     const menuWrap = document.createElement('div');
     menuWrap.className = 'cmn-send-wrap cmn-refine-wrap';
@@ -684,19 +712,21 @@
   }
 
   /**
-   * Single-line question input for "Ask about selection…". Submitting sends
-   * RUN_ASK through requestRun; the answer comes back through the normal AI_* messages.
-   * @param {string} selectionText
+   * Single-line question input for "Ask about selection…" and "Ask about this
+   * page…". Submitting sends RUN_ASK through requestRun; the answer comes back
+   * through the normal AI_* messages.
+   * @param {{ selectionText: string } | { page: true }} target
    * @param {object} ts  tooltipSettings
    */
-  function showAskInput(selectionText, ts) {
+  function showAskInput(target, ts) {
     // A keyboard selection (Shift+Arrow) never fires mouseup — refresh the
     // rect from the live selection first. Then store both before focusing the
     // input: focus moves the page selection, and mouseup inside the overlay
     // re-runs captureSelectionRect
-    captureSelectionRect(document.activeElement);
+    if (target.page) lastSelectionRect = null; // no selection to anchor to
+    else captureSelectionRect(document.activeElement);
     const anchorRect = lastSelectionRect;
-    const text = selectionText;
+    const snapshot = target.page ? null : captureInsertionSnapshot();
 
     ensureShadowHost();
     hideOverlay();
@@ -709,8 +739,8 @@
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'cmn-ask-input';
-    input.placeholder = 'Ask about the selection…';
-    input.setAttribute('aria-label', 'Question about the selected text');
+    input.placeholder = target.page ? 'Ask about this page…' : 'Ask about the selection…';
+    input.setAttribute('aria-label', target.page ? 'Question about this page' : 'Question about the selected text');
 
     const askBtn = document.createElement('button');
     askBtn.className = 'cmn-btn cmn-btn-primary';
@@ -725,7 +755,7 @@
       // The spinner and the answer open at the selection, not at the input
       lastSelectionRect = anchorRect;
       // Early spinner + clientId, like refine/retry (requestRun hides the input)
-      requestRun({ type: 'RUN_ASK', question, selectionText: text }, ts);
+      requestRun({ type: 'RUN_ASK', question, ...target }, ts, snapshot);
     };
 
     // Keys typed here must not reach page shortcuts (closed shadow root:
@@ -758,13 +788,13 @@
    * @param {string} message
    * @param {object} ts  tooltipSettings
    * @param {{ retry?: object | null, partialText?: string,
-   *   position?: { top: number, left: number } | null }} [opts]
+   *   position?: { top: number, left: number } | null, snapshot?: object | null }} [opts]
    *   `partialText` (text streamed before the failure) is shown above the
    *   error with a copy button; `retry` adds a Retry button and keeps the
    *   tooltip open until dismissed.
    */
   function showErrorTooltip(message, ts, opts = {}) {
-    const { retry = null, partialText = '', position = null } = opts;
+    const { retry = null, partialText = '', position = null, snapshot = null } = opts;
     ensureShadowHost();
     hideOverlay();
 
@@ -801,7 +831,7 @@
         // Keep page focus and selection, so an insert-mode retry can still
         // replace the original text
         retryBtn.addEventListener('mousedown', (e) => e.preventDefault());
-        retryBtn.addEventListener('click', () => requestRun({ type: 'RETRY_RUN', retry }, ts));
+        retryBtn.addEventListener('click', () => requestRun({ type: 'RETRY_RUN', retry }, ts, snapshot));
         actions.appendChild(retryBtn);
       }
 
@@ -1162,6 +1192,7 @@
     return {
       kind: editableRoot ? 'contenteditable' : 'dom',
       range,
+      rangeText: range.toString(), // sel.toString() adds line breaks between blocks
       editableRoot,
       text
     };
@@ -1197,6 +1228,67 @@
     return true;
   }
 
+  // The active snapshot when the result may replace it: an editable selection
+  // holding the text the run worked on. The run may come from an iframe while
+  // the top frame still has an older selection; whitespace is ignored because
+  // the context menu's selectionText normalizes it.
+  function replaceableSnapshot(sourceText) {
+    const snapshot = activeSelectionSnapshot;
+    if (!snapshot || snapshot.kind === 'dom') return null;
+    const bare = (text) => String(text ?? '').replace(/\s+/g, '');
+    return bare(snapshot.text) === bare(sourceText) ? snapshot : null;
+  }
+
+  // Select the snapshot's text again (the focus may have moved to the tooltip
+  // or elsewhere on the page). False when that text has changed or is gone.
+  function restoreSelection(snapshot) {
+    if (snapshotStillSelected(snapshot)) return true;
+    if (snapshot.kind === 'text-control') {
+      const { element, start, end, text } = snapshot;
+      if (!element.isConnected || element.value.substring(start, end) !== text) return false;
+      element.focus({ preventScroll: true });
+      element.setSelectionRange(start, end);
+    } else {
+      // The range is live: it follows edits around the text and collapses
+      // when the editor re-renders it
+      if (!snapshot.editableRoot.isConnected || snapshot.range.toString() !== snapshot.rangeText) return false;
+      let editingHost = snapshot.editableRoot;
+      while (editingHost.parentElement?.isContentEditable) editingHost = editingHost.parentElement;
+      editingHost.focus({ preventScroll: true });
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(snapshot.range.cloneRange());
+    }
+    return snapshotStillSelected(snapshot);
+  }
+
+  // Writes the previewed result over the original selection
+  function createReplaceButton(text, snapshot) {
+    const btn = document.createElement('button');
+    btn.className = 'cmn-btn cmn-btn-primary';
+    btn.textContent = 'Replace';
+    btn.title = 'Replace the original text (undo with Ctrl+Z)';
+    btn.addEventListener('mousedown', (e) => e.preventDefault()); // keep the page's focus and selection
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      const wasSelected = snapshotStillSelected(snapshot);
+      let ok = restoreSelection(snapshot);
+      if (ok && !wasSelected) {
+        // Rich editors sync their own selection from async focus/selectionchange events
+        await new Promise(resolve => setTimeout(resolve, 50));
+        if (!btn.isConnected) return; // closed meanwhile
+      }
+      ok = ok && replaceSelectedText(text, snapshot);
+      if (ok) {
+        hideOverlay();
+      } else {
+        btn.textContent = 'Text changed';
+        btn.title = 'The original text is no longer there. Use Copy instead';
+      }
+    });
+    return btn;
+  }
+
   function replaceSelectedText(newText, snapshot) {
     if (!snapshotStillSelected(snapshot)) return false;
     const activeEl = document.activeElement;
@@ -1208,6 +1300,8 @@
       if (start == null || end == null) return false;
       // Replace only an explicit selection; avoid writing into unrelated focused inputs.
       if (end <= start) return false;
+      // Keeps the browser's undo history (Ctrl+Z); the setter below wipes it
+      if (document.execCommand('insertText', false, newText)) return true;
       const before = activeEl.value.substring(0, start);
       const after = activeEl.value.substring(end);
 
@@ -1623,6 +1717,18 @@
       .cmn-btn-primary {
         background: #f97316;
         color: #fff;
+      }
+
+      .cmn-btn-primary:disabled {
+        cursor: default;
+        opacity: 0.6;
+      }
+
+      .cmn-note {
+        flex-shrink: 0;
+        margin: 6px 0;
+        font-size: 12px;
+        opacity: 0.7;
       }
 
       .cmn-btn-primary:hover {

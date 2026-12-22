@@ -24,7 +24,7 @@ lib/
   chat.js              # Pure run helpers: streaming decision, LLM config pick, throttle, retry/refine/ask helpers
   model-list.js        # Pure model-list helpers: unknown-model warning rule, cache key, API key fingerprint
   prompt.js            # Pure action-template rendering and page-context windowing
-  page-probe.js        # probeSelection: the one self-contained function injected to read the selection
+  page-probe.js        # Self-contained injected functions: probeSelection (selection), probePageText (whole page)
   webhook.js           # Webhook delivery, payload templates, per-origin permissions
   shortcuts.js         # Shortcut slots: command-name pattern, live key combos
 ```
@@ -64,9 +64,10 @@ Background → content (`chrome.tabs.sendMessage`):
 - `AI_PROCESSING_START` — `requestId`, `clientId?`, `tooltipSettings`; content script shows spinner
 - `AI_CHUNK` — `requestId`, `offset`, `delta`, `tooltipSettings`; streaming tooltip (plain text, caret). `delta` is only the new text, starting at `offset` chars into the answer
 - `AI_HEARTBEAT` — `requestId`; every 20 s while the run is alive, resets the page's liveness watchdog (no UI change)
-- `AI_RESULT` — `text`, `editable`, `displayMode`, `tooltipSettings`, `actionId`, `sourceText`, `conversation` (`[...messages, assistant]`, `null` for DeepL), plus `webhooks` (`[{id, name}]` — names only, no secrets) and `webhookData` (payload fields for a manual webhook send)
+- `AI_RESULT` — `text`, `editable`, `displayMode`, `tooltipSettings`, `actionId`, `sourceText`, `note` (shown under the text, e.g. a cut page), `conversation` (`[...messages, assistant]`, `null` for DeepL), plus `webhooks` (`[{id, name}]` — names only, no secrets) and `webhookData` (payload fields for a manual webhook send)
 - `AI_ERROR` — `message`, `partialText`, `retry`, `tooltipSettings`
-- `ASK_PROMPT` — `selectionText`, `tooltipSettings`; content shows the Ask input
+- `ASK_PROMPT` — `selectionText` or `page: true`, `tooltipSettings`; content shows the Ask input
+- `REOPEN_RESULT` — `tooltipSettings`; content shows its last result again (ignored while a run is active)
 
 Content → background (`chrome.runtime.sendMessage`):
 - `SEND_WEBHOOK` — carries `webhookId` + `webhookData`; the background resolves the webhook from storage, renders its payload template, delivers it, and answers `{ok}` or `{ok: false, error}` via `sendResponse`
@@ -74,7 +75,7 @@ Content → background (`chrome.runtime.sendMessage`):
 - `CANCEL_ACTION` — `requestId`; aborts the tab's run only if the id matches
 - `RETRY_RUN` — `retry`, `clientId`
 - `REFINE_ACTION` — `actionId`, `conversation`, `preset` or `instruction` (neither = Retry), `sourceText`, `clientId`
-- `RUN_ASK` — `question`, `selectionText`, `clientId`
+- `RUN_ASK` — `question`, `selectionText` or `page: true`, `clientId`
 
 `sendToTab()` in `background.js` silently catches errors when the content script isn't loaded (restricted pages like `chrome://`).
 
@@ -83,6 +84,8 @@ Content → background (`chrome.runtime.sendMessage`):
 **Refine** — every LLM result tooltip (not DeepL, not explicit insert mode) has refine controls: a `Refine ▾` drop-up (`Shorter`, `Longer`, `Simpler`) at the left end of the Send/Copy row, and a `Follow up…` input above that row. The drop-ups (Refine, Send) close on any click outside them; with one open, a click on the page closes only the menu, not the tooltip (`closeActionMenus`). Successful results have no Retry button (Retry lives only in the error tooltip; `REFINE_ACTION` without `preset`/`instruction` still regenerates). Presets are sent as keys and resolved in the background via `REFINE_PRESETS` (`lib/chat.js`). The conversation travels with the tooltip (the worker may have restarted): `sanitizeConversation` requires user-first strict alternation ending in assistant, ≤ 100 000 chars per message, and trims to the first pair + last 18 (`MAX_CONVERSATION_MESSAGES` = 20). Config: `ASK_ACTION_ID` (`'__ask__'`) → `pickLLMConfig(configs)`; otherwise the action's config via `resolveActionConfig(configs, action)` (`lib/chat.js`, also used by `runAction`): the config with `modelConfigId`, `configs[0]` for an empty id, and `null` when a set id no longer exists → `"This action's model was removed — pick another in settings"` (no silent fallback to another model). Refine of a DeepL-backed action fails with "Refine is not available for DeepL".
 
 **Ask** — "Ask about selection…" (context menu item `contexthelper-ask`, always present even with zero actions) and the `ask-selection` command (no suggested key). The background sends `ASK_PROMPT`; the content input captures the selection and anchor before focusing, stops key-event propagation, handles Esc locally and ignores Enter while `isComposing`. `RUN_ASK` builds `buildAskPrompt(question, text)` and runs on the first non-DeepL config.
+
+**Page questions** — "Ask about this page…" and "Summarize page" (context `page`, i.e. nothing selected) and the `ask-selection` command with an empty selection run the Ask flow with the target `{ page: true }` instead of `{ selectionText }`. "Summarize page" is just a fixed question (`SUMMARIZE_PAGE_QUESTION`). The page is read when the run starts (`readPage` → `probePageText` → `buildPageText`), never when the input opens: the only `<article>`, else `<main>`, else the body, as `innerText`, cut at `MAX_PAGE_CHARS` (24 000; the result then carries a `note`). Action shortcuts without a selection still show "Select some text first", so a whole page is never sent by accident. Top frame only.
 
 **Inputs in the closed shadow root** — focus retargets `document.activeElement` to the host; use held element references. `stopPropagation` keeps bubble-phase page shortcuts (GitHub, Gmail) out, but capture-phase `window` listeners still see the keys.
 
@@ -110,6 +113,12 @@ The `localStorage` mirror is written only where the value is authoritative (afte
 - `forceReplaceInDOM()` — modifies read-only DOM via Selection API; only used when `displayMode === 'insert'`
 - Tooltip fallback — when neither editable context is available
 
+In a text control `replaceSelectedText` tries `document.execCommand('insertText')` first, because the native setter wipes the undo history (Ctrl+Z); the setter is the fallback.
+
+**Preview and Replace** — a result tooltip has a **Replace** button whenever the run's selection was editable (`replaceableSnapshot`: a text-control or contenteditable snapshot whose text matches the run's `sourceText`, ignoring whitespace). The snapshot travels with the tooltip through refine, Ask and Retry (`requestRun(message, ts, snapshot)` → `pendingSnapshot`), because by then the focus may be in the tooltip's own input. On click `restoreSelection` selects the original text again and gives up ("Text changed") if it differs; it never writes over other text. After moving the focus it waits 50 ms, so rich editors can sync their selection.
+
+**Reopen last result** — `showResultTooltip` keeps `lastResult` in the content script (page memory only, never storage; insert-mode results are not kept). The menu item also shows in the `editable` context.
+
 ### Error handling pattern
 
 `lib/api-client.js` uses a layered approach:
@@ -134,6 +143,7 @@ Content script tracks event listeners in `activeCleanups[]`. Every `showLoading/
 ### Action `displayMode`
 
 Each action has a `displayMode` field:
+The default actions and new action cards use `'tooltip'` (preview, then Replace); saved actions keep the mode they were saved with.
 - `'auto'` — insert if the focused element is editable, otherwise tooltip
 - `'tooltip'` — always show result in floating tooltip
 - `'insert'` — always replace selected text (even in read-only DOM via `forceReplaceInDOM`)
@@ -216,7 +226,7 @@ Templates must contain `{{text}}` as the placeholder for selected text. It alway
 
 ### Selection probe and sensitive fields
 
-`probeSelection(rules, withContext)` in `lib/page-probe.js` is the **only** function injected to read a selection (`getSelectionFromTab`, `getPageContext`, and the context-menu check, via `runSelectionProbe`). `chrome.scripting.executeScript({ func: probeSelection, args: [SELECTION_RULES, withContext] })` serializes it, so it **must stay self-contained** — parameters and page globals only, no module references (the test suite runs it rebuilt from its source to enforce this). `SELECTION_RULES` holds the rule as data: text input types (text/search/url/email/tel) and the case-insensitive `autocomplete` pattern (`password` or a `cc-` token). The probe follows focus into open shadow roots, decides sensitivity from attributes only (`type=password` or the `autocomplete` pattern) and never reads such a field's `.value`. A sensitive field blocks (`sensitive: true`, no text) only when it holds the selection — `selectionEnd > selectionStart` (guarded read), or offsets unreadable and `window.getSelection()` empty; a sensitive field that is merely focused falls through to the page selection. The probe returns `{ text, editable, sensitive, inspected, blockText, start, end, title, url }`, and lets non-text controls (checkbox, range, button) fall through to `window.getSelection()`.
+`probeSelection(rules, withContext)` in `lib/page-probe.js` is the **only** function injected to read a selection (`probePageText` reads the page text, for page questions only) (`getSelectionFromTab`, `getPageContext`, and the context-menu check, via `runSelectionProbe`). `chrome.scripting.executeScript({ func: probeSelection, args: [SELECTION_RULES, withContext] })` serializes it, so it **must stay self-contained** — parameters and page globals only, no module references (the test suite runs it rebuilt from its source to enforce this). `SELECTION_RULES` holds the rule as data: text input types (text/search/url/email/tel) and the case-insensitive `autocomplete` pattern (`password` or a `cc-` token). The probe follows focus into open shadow roots, decides sensitivity from attributes only (`type=password` or the `autocomplete` pattern) and never reads such a field's `.value`. A sensitive field blocks (`sensitive: true`, no text) only when it holds the selection — `selectionEnd > selectionStart` (guarded read), or offsets unreadable and `window.getSelection()` empty; a sensitive field that is merely focused falls through to the page selection. The probe returns `{ text, editable, sensitive, inspected, blockText, start, end, title, url }`, and lets non-text controls (checkbox, range, button) fall through to `window.getSelection()`.
 
 Context-menu clicks with `info.editable` (actions and Ask) probe the focused field in the clicked frame (`frameIds: [info.frameId ?? 0]`) before using `info.selectionText`; a sensitive field fails closed with "ContextHelper does not send password or payment fields"; **a frame that cannot be probed, or a probe that did not reach the editable element** (`inspected: false` — the resolved focus is not an input/textarea or contenteditable, e.g. the host of a closed shadow root) fails closed too, with "ContextHelper can't check this embedded field, so nothing was sent…" (`UNCHECKABLE_FIELD_MESSAGE`). The keyboard path does not use `inspected`: it reads the selection itself, and Chromium masks a password selected inside a closed shadow root as `•••` in `window.getSelection()`.
 

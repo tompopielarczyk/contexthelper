@@ -25,11 +25,13 @@
 - **Streaming results** — answers appear as they are generated; failed requests offer **Retry**
 - **Refine in place** — Shorter, Longer, Simpler or a free-text follow-up, right in the result tooltip
 - **Ask about selection** — type an ad-hoc question about the selected text (menu item or a keyboard shortcut you assign)
+- **Ask about this page / Summarize page** — right-click with nothing selected; sends the page's main text (first 24,000 characters) to your provider
+- **Reopen last result** — closed the tooltip too early? Bring the last answer back, follow-ups included (kept in the page's memory only, gone when you leave the page)
 - **Three ways to trigger:**
   - right-click → **ContextHelper** menu
   - keyboard shortcuts (4 configurable slots)
   - optional floating button next to your selection — opt-in per site
-- **Results your way** — replace the selection in place (inputs, editors, contenteditable) or show a resizable tooltip with a copy button
+- **Results your way** — preview the answer in a resizable tooltip, then **Replace** or **Copy**; or let an action write straight into the field. Ctrl+Z brings the original back
 - **Webhooks** — send any result to n8n / Make / Zapier / Notion with a fully customizable JSON payload template, one click from the tooltip
 - **Live model lists** — model pickers load current models from each provider's API, with offline fallback
 - **Reasoning effort** — per model config (Default / Low / Medium / High); Low answers faster and cheaper on reasoning models
