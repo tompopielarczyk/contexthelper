@@ -16,16 +16,20 @@
   min-height: 80px;
 }
 
+/* Equal columns, so names of any length line up: two in a usual panel, more
+   in a wide one */
 .panel-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   gap: 6px;
 }
 
-/* Long action names wrap instead of widening a narrow panel */
+/* Long action names wrap instead of widening their column */
 .panel-actions .btn {
-  max-width: 100%;
-  padding: 6px 12px;
+  justify-content: flex-start;
+  padding: 7px 10px;
+  font-weight: 500;
+  line-height: 1.35;
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: left;
