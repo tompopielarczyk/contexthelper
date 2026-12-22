@@ -33,6 +33,9 @@
   let startWatchdog = null;
   let completionWatchdog = null;
 
+  // Chrome's PDF viewer is an iframe that keeps all clicks and keys made in it
+  const IS_PDF = document.contentType === 'application/pdf';
+
   function isTextControl(el) {
     if (!el) return false;
     return el.tagName === 'TEXTAREA' || el.tagName === 'INPUT';
@@ -266,6 +269,12 @@
     el.style.left = `${pos.left}px`;
     shadowRoot.appendChild(el);
     clampOverlay(el);
+    if (IS_PDF) {
+      // Take the focus from the viewer, or Esc would never get here
+      el.tabIndex = -1;
+      el.style.outline = 'none';
+      el.focus({ preventScroll: true });
+    }
   }
 
   // Use real rendered size instead of rough estimate to keep overlay on screen.
@@ -377,9 +386,18 @@
       if (performance.now() < ignoreOutsideClickUntil) return;
       if (!overlayHost.contains(e.target)) onOutside();
     };
+    // A click in the PDF viewer only shows as a blur; the document still has
+    // the focus then, unlike when the user switches to another tab or window
+    const blurHandler = () => {
+      if (performance.now() >= ignoreOutsideClickUntil && document.hasFocus()) onOutside();
+    };
     const clickTimer = setTimeout(() => {
       document.addEventListener('mousedown', clickHandler);
       activeCleanups.push(() => document.removeEventListener('mousedown', clickHandler));
+      if (IS_PDF) {
+        window.addEventListener('blur', blurHandler);
+        activeCleanups.push(() => window.removeEventListener('blur', blurHandler));
+      }
     }, 100);
     activeCleanups.push(() => clearTimeout(clickTimer));
   }

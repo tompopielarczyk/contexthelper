@@ -12,7 +12,7 @@ import {
   buildActionPrompt, templateUsesPageVars, surroundingText, sanitizePageVars, buildPageText, MAX_PAGE_CHARS
 } from './lib/prompt.js';
 import { COMMAND_SLOT_RE, getShortcutsBySlot } from './lib/shortcuts.js';
-import { probeSelection, probePageText, SELECTION_RULES } from './lib/page-probe.js';
+import { probeSelection, probePageText, probePdfSelection, SELECTION_RULES } from './lib/page-probe.js';
 
 const MENU_PARENT_ID = 'contexthelper-parent';
 const FLOATING_MENU_ID = 'contexthelper-floating-toggle';
@@ -36,6 +36,9 @@ const SENSITIVE_FIELD_MESSAGE = 'ContextHelper does not send password or payment
 // Fail-closed case: the field's frame cannot be scripted (cross-origin or
 // about:blank editor iframe, closed shadow root), so we cannot tell
 const UNCHECKABLE_FIELD_MESSAGE = "ContextHelper can't check this embedded field, so nothing was sent. Copy the text into a regular text field and try again";
+
+// Also when the viewer did not answer (file:// PDFs); the menu gets its text from Chrome
+const PDF_NO_SELECTION_MESSAGE = 'No selected text found in this PDF. If you did select some, right-click it and pick an action';
 
 // Must register listeners synchronously — survives service worker restarts
 chrome.contextMenus.onClicked.addListener(handleMenuClick);
@@ -532,7 +535,9 @@ async function handleCommand(command, tab) {
     return;
   }
   const hasText = !!selection.text.trim();
-  if (isAsk) {
+  if (!hasText && selection.isPdf) {
+    await showTabNotice(tab.id, PDF_NO_SELECTION_MESSAGE, settings);
+  } else if (isAsk) {
     await showAskPrompt(tab, hasText ? { selectionText: selection.text } : { page: true }, settings);
   } else if (!hasText) {
     await showTabNotice(tab.id, 'Select some text first', settings);
@@ -612,7 +617,7 @@ function runAsk(question, target, tab, settings, clientId = null) {
 async function readPage(tabId) {
   const results = await chrome.scripting.executeScript({ target: { tabId }, func: probePageText });
   const page = buildPageText(results?.[0]?.result);
-  if (!page) throw new Error('ContextHelper found no readable text on this page. Select the text and try again');
+  if (!page) throw new Error('ContextHelper found no readable text on this page. Select the text, then right-click it and pick an action');
   return page;
 }
 
@@ -849,14 +854,27 @@ async function runSelectionProbe(tabId, { frameId = null, withContext = false } 
 }
 
 /**
- * The selection for the keyboard paths: `{ text, editable, sensitive }`, or
- * null on a restricted page. `sensitive` = a password or payment field
- * holds the selection (its text is never read).
+ * The selection for the keyboard paths: `{ text, editable, sensitive, isPdf }`,
+ * or null on a restricted page. `sensitive` = a password or payment field
+ * holds the selection (its text is never read). `isPdf` = the tab shows a PDF.
  */
 async function getSelectionFromTab(tabId) {
   const probe = await runSelectionProbe(tabId);
   if (!probe) return null;
-  return { text: probe.text || '', editable: !!probe.editable, sensitive: !!probe.sensitive };
+  const selection = { text: probe.text || '', editable: !!probe.editable, sensitive: !!probe.sensitive, isPdf: false };
+  if (selection.text || selection.sensitive) return selection;
+
+  // allFrames: the PDF may also be embedded in the page
+  const frames = await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true },
+    func: probePdfSelection
+  }).catch(() => []);
+  const text = frames.find(frame => frame.result)?.result;
+  return {
+    ...selection,
+    ...(text && { text, editable: false }),
+    isPdf: frames.some(frame => frame.frameId === 0 && typeof frame.result === 'string')
+  };
 }
 
 /**
