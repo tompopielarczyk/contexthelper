@@ -300,6 +300,7 @@
     const validColor = (value) => /^#[0-9a-fA-F]{6}$/.test(value || '');
     if (validColor(ts.bgColor) && ts.bgColor !== '#ffffff') {
       el.style.background = ts.bgColor;
+      el.style.setProperty('--cmn-bg', ts.bgColor); // the menus are tinted from it
     }
     if (validColor(ts.fontColor) && ts.fontColor !== '#1f2937') {
       el.style.color = ts.fontColor;
@@ -686,7 +687,11 @@
     const menu = document.createElement('div');
     menu.className = 'cmn-send-menu cmn-refine-menu';
     menu.hidden = true;
-    for (const [label, preset] of [['Shorter', 'shorter'], ['Longer', 'longer'], ['Simpler', 'simpler']]) {
+    // Keys of REFINE_PRESETS (lib/chat.js)
+    for (const [label, preset] of [
+      ['Shorter', 'shorter'], ['Longer', 'longer'], ['Simpler', 'simpler'],
+      ['More technical', 'technical'], ['Bullet points', 'bullets']
+    ]) {
       const item = document.createElement('button');
       item.className = 'cmn-send-item';
       item.textContent = label;
@@ -970,6 +975,15 @@
       for (const other of row.querySelectorAll('.cmn-send-menu')) other.hidden = true;
     }
     menu.hidden = !opening;
+    if (!opening) return;
+    // Fixed to the viewport: a short tooltip would cut an absolute menu off.
+    // Above the button, or below it when there is no room above
+    const anchor = menu.parentElement.getBoundingClientRect();
+    const { width, height } = menu.getBoundingClientRect();
+    const above = anchor.top - height - 4;
+    const left = menu.classList.contains('cmn-refine-menu') ? anchor.left : anchor.right - width;
+    menu.style.top = `${above >= 8 ? above : anchor.bottom + 4}px`;
+    menu.style.left = `${Math.max(8, left)}px`;
   }
 
   // ── Floating selection button ──
@@ -1760,7 +1774,7 @@
       }
 
       .cmn-btn-close:hover {
-        color: #4b5563;
+        color: inherit;
       }
 
       /* In the spinner pill the close button sits in the flex row */
@@ -1774,14 +1788,16 @@
         position: relative;
       }
 
+      /* Buttons and menus are tinted from the tooltip's own text and background
+         colors, so they fit any configured pair */
       .cmn-btn-send {
-        background: #f3f4f6;
-        color: #374151;
-        border: 1px solid #e5e7eb;
+        background: color-mix(in srgb, currentColor 7%, transparent);
+        color: inherit;
+        border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
       }
 
       .cmn-btn-send:hover:not(:disabled) {
-        background: #e5e7eb;
+        background: color-mix(in srgb, currentColor 14%, transparent);
       }
 
       .cmn-btn-send:disabled {
@@ -1790,16 +1806,15 @@
       }
 
       .cmn-send-menu {
-        position: absolute;
-        bottom: calc(100% + 4px);
-        right: 0;
+        position: fixed; /* placed by toggleActionMenu */
+        z-index: 1;
         display: flex;
         flex-direction: column;
         min-width: 140px;
         max-height: 200px;
         overflow-y: auto;
-        background: #fff;
-        border: 1px solid #e5e7eb;
+        background: color-mix(in srgb, currentColor 6%, var(--cmn-bg, #fff));
+        border: 1px solid color-mix(in srgb, currentColor 18%, var(--cmn-bg, #fff));
         border-radius: 6px;
         box-shadow: 0 4px 12px rgba(0,0,0,0.15);
       }
@@ -1816,11 +1831,6 @@
       /* "Refine ▾" sits at the left end of the actions row; Send/Copy stay right */
       .cmn-refine-wrap {
         margin-right: auto;
-      }
-
-      .cmn-refine-menu {
-        right: auto;
-        left: 0;
       }
 
       .cmn-refine-input {
@@ -1860,12 +1870,12 @@
         cursor: pointer;
         font-size: 13px;
         font-family: inherit;
-        color: #1f2937;
+        color: inherit;
         white-space: nowrap;
       }
 
       .cmn-send-item:hover {
-        background: #f3f4f6;
+        background: color-mix(in srgb, currentColor 12%, transparent);
       }
 
       /* Floating selection button — outside the .cmn-overlay lifecycle */

@@ -23,7 +23,7 @@
 - **Local models** — any OpenAI-compatible endpoint (Ollama, LM Studio, vLLM), API key optional
 - **Custom actions** — define any prompt with a `{{text}}` placeholder, tick **Page context** to send the surrounding paragraphs, page title and URL as background; optional `{{pageTitle}}` and `{{pageUrl}}` placeholders; reorder, assign models per action
 - **Streaming results** — answers appear as they are generated; failed requests offer **Retry**
-- **Refine in place** — Shorter, Longer, Simpler or a free-text follow-up, right in the result tooltip
+- **Refine in place** — Shorter, Longer, Simpler, More technical, Bullet points or a free-text follow-up, right in the result tooltip
 - **Ask about selection** — type an ad-hoc question about the selected text (menu item or a keyboard shortcut you assign)
 - **Ask about this page / Summarize page** (as text or bullet points) — right-click with nothing selected; sends the page's main text (first 60,000 characters) to your provider
 - **Reopen last result** — closed the tooltip too early? Bring the last answer back, follow-ups included (kept in the page's memory only, gone when you leave the page)

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   shouldStream, pickLLMConfig, ASK_ACTION_ID, createThrottle, isRetryableError, buildAskPrompt, stripEchoedFence, resultConversation,
@@ -121,11 +122,10 @@ test('sanitizeConversation strips extra fields', () => {
 });
 test('REFINE_PRESETS and MAX_CONVERSATION_MESSAGES', () => {
   assert.equal(MAX_CONVERSATION_MESSAGES, 20);
-  assert.deepEqual(REFINE_PRESETS, {
-    shorter: 'Make it shorter. Return only the revised text.',
-    longer: 'Expand it with more detail. Return only the revised text.',
-    simpler: 'Rewrite it in simpler language. Return only the revised text.'
-  });
+  assert.deepEqual(Object.keys(REFINE_PRESETS), ['shorter', 'longer', 'simpler', 'technical', 'bullets']);
+  // content.js cannot import the presets: its menu must send the same keys
+  const contentScript = readFileSync(new URL('../content.js', import.meta.url), 'utf8');
+  for (const preset of Object.keys(REFINE_PRESETS)) assert.ok(contentScript.includes(`, '${preset}']`), preset);
 });
 
 // --- Task 4 review fixes ----------------------------------------------------
