@@ -25,7 +25,7 @@
 - **Streaming results** — answers appear as they are generated; failed requests offer **Retry**
 - **Refine in place** — Shorter, Longer, Simpler or a free-text follow-up, right in the result tooltip
 - **Ask about selection** — type an ad-hoc question about the selected text (menu item or a keyboard shortcut you assign)
-- **Ask about this page / Summarize page** — right-click with nothing selected; sends the page's main text (first 24,000 characters) to your provider
+- **Ask about this page / Summarize page** (as text or bullet points) — right-click with nothing selected; sends the page's main text (first 60,000 characters) to your provider
 - **Reopen last result** — closed the tooltip too early? Bring the last answer back, follow-ups included (kept in the page's memory only, gone when you leave the page)
 - **Three ways to trigger:**
   - right-click → **ContextHelper** menu

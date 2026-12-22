@@ -1,4 +1,4 @@
-import { getSettings, saveSettings, onSettingsChanged, isFirstRun, markInitialized, customOrigins, loadRejectedTuning } from './lib/storage.js';
+import { getSettings, saveSettings, onSettingsChanged, isFirstRun, markInitialized, customOrigins, loadRejectedTuning, uiLanguageName } from './lib/storage.js';
 import { callAI } from './lib/api-client.js';
 import { sendWebhook, renderTemplate, floatingOriginsForHost, isHostStillNeeded } from './lib/webhook.js';
 import {
@@ -16,7 +16,6 @@ const MENU_PARENT_ID = 'contexthelper-parent';
 const FLOATING_MENU_ID = 'contexthelper-floating-toggle';
 const ASK_MENU_ID = 'contexthelper-ask';
 const ASK_PAGE_MENU_ID = 'contexthelper-ask-page';
-const SUMMARIZE_PAGE_MENU_ID = 'contexthelper-summarize-page';
 const REOPEN_MENU_ID = 'contexthelper-reopen';
 const ASK_COMMAND = 'ask-selection';
 const FLOATING_SCRIPT_ID = 'contexthelper-floating';
@@ -156,24 +155,26 @@ async function rebuildContextMenuNow() {
     title: 'Ask about this page…',
     contexts: ['page']
   });
-  await createMenuItem({
-    id: SUMMARIZE_PAGE_MENU_ID,
-    parentId: MENU_PARENT_ID,
-    title: 'Summarize page',
-    contexts: ['page']
-  });
-  await createMenuItem({
-    id: REOPEN_MENU_ID,
-    parentId: MENU_PARENT_ID,
-    title: 'Reopen last result',
-    contexts: ['selection', 'page', 'editable']
-  });
+  for (const { menuId, title } of PAGE_SUMMARIES) {
+    await createMenuItem({
+      id: menuId,
+      parentId: MENU_PARENT_ID,
+      title,
+      contexts: ['page']
+    });
+  }
 
   await createMenuItem({
     id: `${FLOATING_MENU_ID}-separator`,
     parentId: MENU_PARENT_ID,
     type: 'separator',
     contexts: ['selection', 'page']
+  });
+  await createMenuItem({
+    id: REOPEN_MENU_ID,
+    parentId: MENU_PARENT_ID,
+    title: 'Reopen last result',
+    contexts: ['selection', 'page', 'editable']
   });
   await createMenuItem({
     id: FLOATING_MENU_ID,
@@ -227,8 +228,9 @@ async function handleMenuClick(info, tab) {
     return;
   }
 
-  if (info.menuItemId === SUMMARIZE_PAGE_MENU_ID) {
-    await runAsk(SUMMARIZE_PAGE_QUESTION, { page: true }, tab, await getSettings());
+  const pageSummary = PAGE_SUMMARIES.find(s => s.menuId === info.menuItemId);
+  if (pageSummary) {
+    await runAsk(pageSummary.question, { page: true }, tab, await getSettings());
     return;
   }
 
@@ -535,8 +537,26 @@ async function handleCommand(command, tab) {
   }
 }
 
-const SUMMARIZE_PAGE_QUESTION = 'Summarize this page: the main point first, then the key facts, numbers and conclusions, in at most eight short sentences. ' +
-  'Ignore menus, ads and other page chrome. Answer in the language of the page.';
+const summaryQuestion = (format) => 'Summarize the main content of this web page for someone who has not read it. ' +
+  'State what it says, not what it is about: the main point or conclusion first, then the facts, names and numbers that support it. ' +
+  'If the page lists separate items (news, search results, a discussion), cover the most important ones instead of looking for one main point. ' +
+  `Skip menus, ads, cookie notices, related links and author bios. ${format} ` +
+  `Answer in ${uiLanguageName(chrome.i18n.getUILanguage()) || 'English'}, whatever the language of the page.`;
+
+// "Summarize page" menu items: fixed questions of the Ask flow
+const PAGE_SUMMARIES = [
+  {
+    menuId: 'contexthelper-summarize-page',
+    title: 'Summarize page',
+    question: summaryQuestion('Write one or two short paragraphs, three to eight sentences in total, fewer for a short page.')
+  },
+  {
+    menuId: 'contexthelper-summarize-page-bullets',
+    title: 'Summarize page (bullet points)',
+    question: summaryQuestion('Write one sentence with the main point, then three to seven bullet points, fewer for a short page. ' +
+      'Start each on a new line with "- " and keep it to one fact or idea in one short sentence. This list is allowed even if other rules ask for no markdown.')
+  }
+];
 
 // Open the question input (content.js answers with RUN_ASK). `target` is
 // { selectionText } or { page: true }; the page is read only once the user asks
@@ -593,7 +613,7 @@ function runAsk(question, target, tab, settings, clientId = null) {
       editable: false,
       meta: {
         actionId: ASK_ACTION_ID,
-        actionName: question === SUMMARIZE_PAGE_QUESTION ? 'Summarize page' : 'Ask',
+        actionName: PAGE_SUMMARIES.find(s => s.question === question)?.title || 'Ask',
         sourceText: text,
         note: page?.truncated ? `Long page: only the first ${MAX_PAGE_CHARS.toLocaleString('en-US')} characters were read` : ''
       }
